@@ -1,0 +1,412 @@
+package dddlinter
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+	"slices"
+	"strings"
+
+	"golang.org/x/tools/go/analysis"
+)
+
+func checkClosedLayers(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleClosedLayers) || layer != LayerUnclassified || len(files) == 0 {
+		return
+	}
+	pass.Reportf(files[0].Name.Pos(),
+		"[%s] package %q under internal/ does not belong to any declared layer; move it into domain, adapter, app/command, app/query, port, service, or common (or ignore it in .ddd-linter.yml)",
+		RuleClosedLayers, pkgRel)
+}
+
+func layerAllowsInternal(src, dst Layer) bool {
+	switch src {
+	case LayerDomain:
+		return dst == LayerDomain
+	case LayerAdapterRoot:
+		return dst == LayerDomain
+	case LayerAdapterImpl:
+		return dst == LayerAdapterRoot || dst == LayerDomain || dst == LayerAdapterImpl
+	case LayerAppRoot:
+		return dst == LayerAdapterRoot || dst == LayerDomain || dst == LayerAppCommand || dst == LayerAppQuery || dst == LayerCommon
+	case LayerAppCommand:
+		return dst == LayerAdapterRoot || dst == LayerDomain || dst == LayerAppCommand || dst == LayerCommon
+	case LayerAppQuery:
+		return dst == LayerAdapterRoot || dst == LayerDomain || dst == LayerAppQuery || dst == LayerCommon
+	case LayerPortRoot, LayerPortImpl:
+		return dst == LayerDomain || dst == LayerAppRoot || dst == LayerAppCommand || dst == LayerAppQuery || dst == LayerPortRoot || dst == LayerPortImpl
+	case LayerService:
+		return dst == LayerAdapterRoot || dst == LayerDomain || dst == LayerAppRoot || dst == LayerAppCommand || dst == LayerAppQuery || dst == LayerCommon || dst == LayerService
+	case LayerCommon:
+		return dst == LayerCommon
+	case LayerCmd:
+		return dst == LayerAdapterRoot || dst == LayerAdapterImpl || dst == LayerAppRoot || dst == LayerCommon || dst == LayerPortRoot || dst == LayerPortImpl || dst == LayerService || dst == LayerCmd
+	default:
+		return true
+	}
+}
+
+func layerDepFix(src, dst Layer, targetRel string) string {
+	switch {
+	case src == LayerAdapterImpl && (dst == LayerAppRoot || dst == LayerAppCommand || dst == LayerAppQuery):
+		return "move the outbound contract interface to internal/adapter and depend on internal/adapter instead of internal/app"
+	case (src == LayerPortRoot || src == LayerPortImpl) && dst == LayerAppMock:
+		return "internal/app/mock is test-only; production ports must depend on internal/app contracts"
+	case (src == LayerPortRoot || src == LayerPortImpl) && (dst == LayerAdapterRoot || dst == LayerAdapterImpl):
+		return "route through an application command or query in internal/app instead of importing adapters from a port"
+	case src == LayerService && dst == LayerAdapterImpl:
+		return "accept an interface from internal/adapter in service.NewApp and wire the concrete adapter in cmd/"
+	case src == LayerCmd && dst == LayerDomain:
+		return "move domain orchestration behind internal/app and internal/service instead of calling domain types from cmd/"
+	case src == LayerCmd && (dst == LayerAppCommand || dst == LayerAppQuery):
+		return "assemble handlers in internal/service and pass *app.Application to ports from cmd/"
+	case src == LayerDomain:
+		return "keep internal/domain pure; invert infrastructure or application dependencies through internal/adapter interfaces"
+	case src == LayerAdapterRoot:
+		return "keep internal/adapter root limited to contracts referencing internal/domain types"
+	default:
+		return "move the shared contract or dependency to an allowed layer instead of importing " + targetRel
+	}
+}
+
+func checkExternalDep(pass *analysis.Pass, cfg Config, layer Layer, impPath string, spec *ast.ImportSpec) {
+	if !cfg.RuleEnabled(RuleLayerDeps) {
+		return
+	}
+	if layer == LayerAdapterImpl || layer == LayerCmd || layer == LayerOther || layer == LayerUnclassified {
+		return
+	}
+	for _, prefix := range cfg.AllowExternal[string(layer)] {
+		if matchesImportPrefix(impPath, prefix) {
+			return
+		}
+	}
+	pass.Reportf(spec.Pos(), "[%s] layer %s cannot import external package %q; move external dependencies to internal/adapter/<impl> or allow it in .ddd-linter.yml",
+		RuleLayerDeps, layer, impPath)
+}
+
+func checkStdlibBoundary(pass *analysis.Pass, cfg Config, layer Layer, impPath string, spec *ast.ImportSpec) {
+	if !cfg.RuleEnabled(RuleStdlibBoundaries) {
+		return
+	}
+	var blocked bool
+	switch layer {
+	case LayerDomain:
+		blocked = matchesStdlibRule(impPath, []string{
+			"database/sql", "net/http", "net/rpc", "net/smtp", "os/exec", "io/fs", "embed", "encoding/json", "encoding/xml", "syscall", "plugin",
+		}, []string{"net", "os"})
+	case LayerAdapterRoot:
+		blocked = matchesStdlibRule(impPath, []string{
+			"database/sql", "net/http", "os/exec", "io/fs", "embed", "syscall",
+		}, []string{"net", "os"})
+	case LayerAppRoot, LayerAppCommand, LayerAppQuery, LayerService:
+		blocked = matchesStdlibRule(impPath, []string{
+			"database/sql", "net/http", "os/exec", "syscall",
+		}, []string{"net", "os"})
+	case LayerPortRoot, LayerPortImpl:
+		blocked = matchesStdlibRule(impPath, []string{
+			"database/sql", "os/exec", "syscall",
+		}, nil)
+	}
+	if !blocked {
+		return
+	}
+	pass.Reportf(spec.Pos(), "[%s] layer %s cannot import stdlib %q; move I/O, transport, or serialization details behind an internal/adapter port",
+		RuleStdlibBoundaries, layer, impPath)
+}
+
+func matchesStdlibRule(impPath string, prefixes, exact []string) bool {
+	if slices.Contains(exact, impPath) {
+		return true
+	}
+	for _, p := range prefixes {
+		if matchesImportPrefix(impPath, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkAdapterRootContracts(pass *analysis.Pass, cfg Config, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleAdapterRootContract) || layer != LayerAdapterRoot {
+		return
+	}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				pass.Reportf(d.Pos(), "[%s] internal/adapter root cannot declare function %q; move implementations to internal/adapter/<impl>",
+					RuleAdapterRootContract, d.Name.Name)
+			case *ast.GenDecl:
+				if d.Tok == token.IMPORT {
+					continue
+				}
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						if _, ok := s.Type.(*ast.InterfaceType); !ok {
+							pass.Reportf(s.Pos(), "[%s] internal/adapter root can only declare interfaces; move type %q to internal/domain/<context> or internal/adapter/<impl>",
+								RuleAdapterRootContract, s.Name.Name)
+						}
+					case *ast.ValueSpec:
+						for _, name := range s.Names {
+							pass.Reportf(name.Pos(), "[%s] internal/adapter root cannot declare %s %q; move values or constants to internal/domain/<context> or internal/adapter/<impl>",
+								RuleAdapterRootContract, d.Tok, name.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func checkAppNoOutboundPorts(pass *analysis.Pass, cfg Config, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleAppNoOutboundPorts) || layer != LayerAppRoot {
+		return
+	}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				if _, isIface := ts.Type.(*ast.InterfaceType); isIface {
+					pass.Reportf(ts.Pos(), "[%s] interface %q cannot live in internal/app; move outbound port and repository contracts to internal/adapter",
+						RuleAppNoOutboundPorts, ts.Name.Name)
+				}
+			}
+		}
+	}
+}
+
+func checkAppCQRSShape(pass *analysis.Pass, cfg Config, modulePath string, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleAppCQRSShape) || layer != LayerAppRoot {
+		return
+	}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				pass.Reportf(d.Pos(), "[%s] internal/app root cannot declare function %q; move use-case handlers to internal/app/command or internal/app/query and wiring to internal/service",
+					RuleAppCQRSShape, d.Name.Name)
+			case *ast.GenDecl:
+				if d.Tok == token.IMPORT {
+					continue
+				}
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.ValueSpec:
+						for _, name := range s.Names {
+							pass.Reportf(name.Pos(), "[%s] internal/app root cannot declare %s %q; keep only Application, Command, and Query structs",
+								RuleAppCQRSShape, d.Tok, name.Name)
+						}
+					case *ast.TypeSpec:
+						if _, isIface := s.Type.(*ast.InterfaceType); isIface {
+							continue
+						}
+						switch s.Name.Name {
+						case "Application":
+							checkApplicationStruct(pass, s)
+						case "Command":
+							checkHandlerGroupStruct(pass, modulePath, s, "command", modulePath+"/internal/app/command")
+						case "Query":
+							checkHandlerGroupStruct(pass, modulePath, s, "query", modulePath+"/internal/app/query")
+						default:
+							pass.Reportf(s.Pos(), "[%s] internal/app root cannot declare type %q; keep only Application, Command, and Query structs",
+								RuleAppCQRSShape, s.Name.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func checkApplicationStruct(pass *analysis.Pass, ts *ast.TypeSpec) {
+	st, ok := ts.Type.(*ast.StructType)
+	if !ok {
+		pass.Reportf(ts.Pos(), "[%s] Application in internal/app must be a struct with only Command and Query fields", RuleAppCQRSShape)
+		return
+	}
+	for _, field := range st.Fields.List {
+		if len(field.Names) == 0 {
+			pass.Reportf(field.Pos(), "[%s] Application cannot embed fields; expose only Command and Query", RuleAppCQRSShape)
+			continue
+		}
+		for _, name := range field.Names {
+			if name.Name != "Command" && name.Name != "Query" {
+				pass.Reportf(name.Pos(), "[%s] Application field %q bypasses CQRS; expose use cases only through Application.Command or Application.Query",
+					RuleAppCQRSShape, name.Name)
+			}
+		}
+	}
+}
+
+func checkHandlerGroupStruct(pass *analysis.Pass, modulePath string, ts *ast.TypeSpec, kind, subPkg string) {
+	st, ok := ts.Type.(*ast.StructType)
+	if !ok {
+		pass.Reportf(ts.Pos(), "[%s] %s in internal/app must be a struct of %s handlers", RuleAppCQRSShape, ts.Name.Name, kind)
+		return
+	}
+	decoratorPkg := modulePath + "/internal/common/decorator"
+	for _, field := range st.Fields.List {
+		t := pass.TypesInfo.TypeOf(field.Type)
+		pkgPath := namedTypePackage(t)
+		if pkgPath == decoratorPkg || pkgPath == subPkg {
+			continue
+		}
+		pos := field.Pos()
+		if len(field.Names) > 0 {
+			pos = field.Names[0].Pos()
+		}
+		pass.Reportf(pos, "[%s] field in app.%s must use a handler type from %s or %s",
+			RuleAppCQRSShape, ts.Name.Name, RelativePackage(decoratorPkg, modulePath), RelativePackage(subPkg, modulePath))
+	}
+}
+
+func checkCompositionRoot(pass *analysis.Pass, cfg Config, modulePath string, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleCompositionRoot) || layer != LayerCmd || modulePath == "" {
+		return
+	}
+	appPkg := modulePath + "/internal/app"
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				sel, ok := node.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				obj := pass.TypesInfo.Uses[sel.Sel]
+				fn, ok := obj.(*types.Func)
+				if !ok || fn.Pkg() == nil || fn.Pkg().Path() != appPkg {
+					return true
+				}
+				if sig, ok := fn.Type().(*types.Signature); ok && sig.Recv() != nil {
+					return true
+				}
+				pass.Reportf(node.Pos(), "[%s] cmd/ cannot call %s.%s directly; assemble application handlers inside internal/service",
+					RuleCompositionRoot, fn.Pkg().Name(), fn.Name())
+			case *ast.CompositeLit:
+				t := pass.TypesInfo.TypeOf(node)
+				if namedTypePackage(t) == appPkg {
+					pass.Reportf(node.Pos(), "[%s] cmd/ cannot construct internal/app struct %s directly; assemble it inside internal/service",
+						RuleCompositionRoot, types.TypeString(t, nil))
+				}
+			case *ast.AssignStmt:
+				for _, lhs := range node.Lhs {
+					sel, ok := lhs.(*ast.SelectorExpr)
+					if !ok {
+						continue
+					}
+					if namedTypePackage(pass.TypesInfo.TypeOf(sel.X)) == appPkg {
+						pass.Reportf(lhs.Pos(), "[%s] cmd/ cannot mutate internal/app field %q directly; wire dependencies inside internal/service",
+							RuleCompositionRoot, sel.Sel.Name)
+					}
+				}
+			}
+			return true
+		})
+	}
+}
+
+func checkAdapterIsolation(pass *analysis.Pass, cfg Config, pkgRel string, srcLayer Layer, targetRel string, dstLayer Layer, spec *ast.ImportSpec) {
+	if !cfg.RuleEnabled(RuleAdapterIsolation) || srcLayer != LayerAdapterImpl || dstLayer != LayerAdapterImpl {
+		return
+	}
+	srcAdapter := AdapterName(pkgRel)
+	dstAdapter := AdapterName(targetRel)
+	if srcAdapter == "" || dstAdapter == "" || srcAdapter == dstAdapter {
+		return
+	}
+	if slices.Contains(cfg.AllowAdapterDeps[srcAdapter], dstAdapter) {
+		return
+	}
+	if dstAdapter == "config" {
+		pass.Reportf(spec.Pos(), "[%s] adapter %q cannot import adapter %q; pass plain configuration values from cmd/ instead of coupling adapters to config",
+			RuleAdapterIsolation, srcAdapter, dstAdapter)
+		return
+	}
+	pass.Reportf(spec.Pos(), "[%s] adapter %q cannot import sibling adapter %q; depend on an internal/adapter interface or declare an exception in .ddd-linter.yml",
+		RuleAdapterIsolation, srcAdapter, dstAdapter)
+}
+
+func checkDomainIsolation(pass *analysis.Pass, cfg Config, pkgRel string, srcLayer Layer, targetRel string, dstLayer Layer, spec *ast.ImportSpec) {
+	if !cfg.RuleEnabled(RuleDomainIsolation) || srcLayer != LayerDomain || dstLayer != LayerDomain {
+		return
+	}
+	srcCtx := DomainContext(pkgRel)
+	dstCtx := DomainContext(targetRel)
+	if srcCtx == "" || dstCtx == "" || srcCtx == dstCtx {
+		return
+	}
+	if slices.Contains(cfg.AllowDomainDeps[srcCtx], dstCtx) {
+		return
+	}
+	pass.Reportf(spec.Pos(), "[%s] domain context %q cannot import sibling domain %q; keep bounded contexts decoupled or declare an exception in .ddd-linter.yml",
+		RuleDomainIsolation, srcCtx, dstCtx)
+}
+
+func checkDenyImport(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, spec *ast.ImportSpec, impPath string) {
+	if !cfg.RuleEnabled(RuleDenyImports) {
+		return
+	}
+	for _, rule := range cfg.DenyImports {
+		if !matchesImportPrefix(impPath, rule.Pkg) {
+			continue
+		}
+		if len(rule.OnlyLayers) > 0 && !slices.Contains(rule.OnlyLayers, string(layer)) {
+			continue
+		}
+		if packageMatchesAny(pkgRel, rule.ExceptPackages) {
+			continue
+		}
+		msg := strings.TrimSpace(rule.Message)
+		if msg == "" {
+			msg = "import " + impPath + " is denied by .ddd-linter.yml"
+		}
+		pass.Reportf(spec.Pos(), "[%s] %s", RuleDenyImports, msg)
+	}
+}
+
+func packageMatchesAny(pkgRel string, patterns []string) bool {
+	for _, p := range patterns {
+		if matchesImportPrefix(pkgRel, strings.TrimSuffix(p, "/")) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesImportPrefix(impPath, prefix string) bool {
+	p := strings.TrimSpace(prefix)
+	if p == "" {
+		return false
+	}
+	if strings.HasSuffix(p, "$") {
+		return impPath == strings.TrimSuffix(p, "$")
+	}
+	return impPath == p || strings.HasPrefix(impPath, p+"/")
+}
+
+func namedTypePackage(t types.Type) string {
+	for t != nil {
+		switch tt := t.(type) {
+		case *types.Pointer:
+			t = tt.Elem()
+		case *types.Named:
+			if obj := tt.Obj(); obj != nil && obj.Pkg() != nil {
+				return obj.Pkg().Path()
+			}
+			return ""
+		default:
+			return ""
+		}
+	}
+	return ""
+}
