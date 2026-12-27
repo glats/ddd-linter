@@ -11,7 +11,9 @@ func TestAnalyzerClean(t *testing.T) {
 	analysistest.Run(t, testdata, NewAnalyzer(DefaultConfig()),
 		"clean/internal/domain/user",
 		"clean/internal/adapter",
+		"clean/internal/adapter/config",
 		"clean/internal/adapter/sqlite",
+		"clean/internal/adapter/sqlite/migrations",
 		"clean/internal/common/decorator",
 		"clean/internal/app/command",
 		"clean/internal/app/query",
@@ -40,11 +42,13 @@ func TestAnalyzerViolations(t *testing.T) {
 		"violations/internal/port/web",
 		"violations/internal/service",
 		"violations/cmd/web",
+		"violations/cmd/worker",
 	)
 }
 
 func TestAnalyzerCustomConfig(t *testing.T) {
 	cfg := DefaultConfig()
+	cfg.DisabledRules = []string{RuleAdapterInterfaceGuards}
 	cfg.AllowAdapterDeps = map[string][]string{
 		"romsource": {"romfetch"},
 	}

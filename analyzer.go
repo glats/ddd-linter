@@ -84,10 +84,12 @@ func run(pass *analysis.Pass, fixedCfg *Config, configFlag string) (any, error) 
 
 	checkClosedLayers(pass, cfg, pkgRel, layer, files)
 	checkImportsWithCfg(pass, cfg, modulePath, pkgRel, layer, files)
+	checkDomainNoStructTags(pass, cfg, layer, files)
 	checkAdapterRootContracts(pass, cfg, layer, files)
+	checkAdapterInterfaceGuards(pass, cfg, modulePath, pkgRel, layer, files)
 	checkAppNoOutboundPorts(pass, cfg, layer, files)
 	checkAppCQRSShape(pass, cfg, modulePath, layer, files)
-	checkCompositionRoot(pass, cfg, modulePath, layer, files)
+	checkCompositionRoot(pass, cfg, modulePath, pkgRel, layer, files)
 
 	return nil, nil
 }

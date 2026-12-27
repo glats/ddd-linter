@@ -4,7 +4,9 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
@@ -93,7 +95,7 @@ func checkStdlibBoundary(pass *analysis.Pass, cfg Config, layer Layer, impPath s
 	switch layer {
 	case LayerDomain:
 		blocked = matchesStdlibRule(impPath, []string{
-			"database/sql", "net/http", "net/rpc", "net/smtp", "os/exec", "io/fs", "embed", "encoding/json", "encoding/xml", "syscall", "plugin",
+			"context", "database/sql", "net/http", "net/rpc", "net/smtp", "os/exec", "io", "embed", "encoding/json", "encoding/xml", "encoding/gob", "html/template", "syscall", "plugin",
 		}, []string{"net", "os"})
 	case LayerAdapterRoot:
 		blocked = matchesStdlibRule(impPath, []string{
@@ -269,11 +271,56 @@ func checkHandlerGroupStruct(pass *analysis.Pass, modulePath string, ts *ast.Typ
 	}
 }
 
-func checkCompositionRoot(pass *analysis.Pass, cfg Config, modulePath string, layer Layer, files []*ast.File) {
+func checkCompositionRoot(pass *analysis.Pass, cfg Config, modulePath, pkgRel string, layer Layer, files []*ast.File) {
 	if !cfg.RuleEnabled(RuleCompositionRoot) || layer != LayerCmd || modulePath == "" {
 		return
 	}
+
+	var importsConcreteAdapter, importsService bool
+	for _, f := range files {
+		for _, spec := range f.Imports {
+			impPath := strings.Trim(spec.Path.Value, `"`)
+			if !IsInternalImport(impPath, modulePath) {
+				continue
+			}
+			targetRel := RelativePackage(impPath, modulePath)
+			targetLayer := Classify(targetRel)
+			if targetLayer == LayerAdapterImpl && AdapterName(targetRel) != "config" {
+				importsConcreteAdapter = true
+			}
+			if targetLayer == LayerService {
+				importsService = true
+			}
+		}
+	}
+	if importsConcreteAdapter && !importsService && len(files) > 0 {
+		pass.Reportf(files[0].Name.Pos(), "[%s] cmd/ package %q wires concrete adapters without importing internal/service; compose the application through internal/service",
+			RuleCompositionRoot, pkgRel)
+	}
+
 	appPkg := modulePath + "/internal/app"
+	mutatedSelectors := map[*ast.SelectorExpr]bool{}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			assign, ok := n.(*ast.AssignStmt)
+			if !ok {
+				return true
+			}
+			for _, lhs := range assign.Lhs {
+				sel, ok := lhs.(*ast.SelectorExpr)
+				if !ok {
+					continue
+				}
+				if namedTypePackage(pass.TypesInfo.TypeOf(sel.X)) == appPkg {
+					pass.Reportf(lhs.Pos(), "[%s] cmd/ cannot mutate internal/app field %q directly; wire dependencies inside internal/service",
+						RuleCompositionRoot, sel.Sel.Name)
+					markSelectorChain(mutatedSelectors, sel)
+				}
+			}
+			return true
+		})
+	}
+
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch node := n.(type) {
@@ -298,21 +345,111 @@ func checkCompositionRoot(pass *analysis.Pass, cfg Config, modulePath string, la
 					pass.Reportf(node.Pos(), "[%s] cmd/ cannot construct internal/app struct %s directly; assemble it inside internal/service",
 						RuleCompositionRoot, types.TypeString(t, nil))
 				}
-			case *ast.AssignStmt:
-				for _, lhs := range node.Lhs {
-					sel, ok := lhs.(*ast.SelectorExpr)
-					if !ok {
-						continue
-					}
-					if namedTypePackage(pass.TypesInfo.TypeOf(sel.X)) == appPkg {
-						pass.Reportf(lhs.Pos(), "[%s] cmd/ cannot mutate internal/app field %q directly; wire dependencies inside internal/service",
-							RuleCompositionRoot, sel.Sel.Name)
+			case *ast.SelectorExpr:
+				if mutatedSelectors[node] {
+					return true
+				}
+				obj, ok := pass.TypesInfo.Uses[node.Sel]
+				if !ok {
+					return true
+				}
+				if _, isVar := obj.(*types.Var); !isVar {
+					return true
+				}
+				if namedTypePackage(pass.TypesInfo.TypeOf(node.X)) != appPkg {
+					return true
+				}
+				if inner, ok := node.X.(*ast.SelectorExpr); ok && namedTypePackage(pass.TypesInfo.TypeOf(inner.X)) == appPkg {
+					return true
+				}
+				pass.Reportf(node.Pos(), "[%s] cmd/ cannot inspect internal/app field %q directly; pass *app.Application opaquely from internal/service to internal/port",
+					RuleCompositionRoot, node.Sel.Name)
+			}
+			return true
+		})
+	}
+}
+
+func markSelectorChain(seen map[*ast.SelectorExpr]bool, sel *ast.SelectorExpr) {
+	for sel != nil {
+		seen[sel] = true
+		sel, _ = sel.X.(*ast.SelectorExpr)
+	}
+}
+
+var forbiddenDomainStructTags = []string{
+	"json", "xml", "yaml", "toml", "db", "sql", "gorm", "bson", "form", "query", "header", "protobuf",
+}
+
+func checkDomainNoStructTags(pass *analysis.Pass, cfg Config, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleDomainNoStructTags) || layer != LayerDomain {
+		return
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			st, ok := n.(*ast.StructType)
+			if !ok || st.Fields == nil {
+				return true
+			}
+			for _, field := range st.Fields.List {
+				if field.Tag == nil {
+					continue
+				}
+				unquoted, err := strconv.Unquote(field.Tag.Value)
+				if err != nil {
+					continue
+				}
+				tag := reflect.StructTag(unquoted)
+				for _, key := range forbiddenDomainStructTags {
+					if _, ok := tag.Lookup(key); ok {
+						pass.Reportf(field.Tag.Pos(), "[%s] domain struct field cannot carry %q serialization or persistence tag; map domain types to DTOs in internal/port or internal/adapter",
+							RuleDomainNoStructTags, key)
 					}
 				}
 			}
 			return true
 		})
 	}
+}
+
+func checkAdapterInterfaceGuards(pass *analysis.Pass, cfg Config, modulePath, pkgRel string, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleAdapterInterfaceGuards) || layer != LayerAdapterImpl || modulePath == "" || len(files) == 0 {
+		return
+	}
+	adapterName := AdapterName(pkgRel)
+	if adapterName == "" || adapterName == "config" || pkgRel != "internal/adapter/"+adapterName {
+		return
+	}
+	adapterRootPkg := modulePath + "/internal/adapter"
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok || vs.Type == nil || !hasBlankIdentifier(vs.Names) {
+					continue
+				}
+				t := pass.TypesInfo.TypeOf(vs.Type)
+				if named, ok := t.(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == adapterRootPkg && types.IsInterface(named) {
+					return
+				}
+			}
+		}
+	}
+	pass.Reportf(files[0].Name.Pos(), "[%s] adapter %q must assert at least one internal/adapter contract (e.g. var _ adapter.<Port> = (*Impl)(nil))",
+		RuleAdapterInterfaceGuards, adapterName)
+}
+
+func hasBlankIdentifier(names []*ast.Ident) bool {
+	for _, name := range names {
+		if name.Name == "_" {
+			return true
+		}
+	}
+	return false
 }
 
 func checkAdapterIsolation(pass *analysis.Pass, cfg Config, pkgRel string, srcLayer Layer, targetRel string, dstLayer Layer, spec *ast.ImportSpec) {

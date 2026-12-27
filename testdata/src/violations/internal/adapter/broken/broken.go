@@ -1,4 +1,4 @@
-package broken
+package broken // want `\[adapter-interface-guards\]`
 
 import (
 	"violations/internal/adapter/cfg" // want `\[adapter-isolation\]`

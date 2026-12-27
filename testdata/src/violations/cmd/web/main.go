@@ -11,5 +11,7 @@ func main() {
 	application := service.NewApp()
 	_ = app.NewExtras()        // want `\[composition-root\]`
 	_ = app.Extras{}           // want `\[composition-root\]`
+	_ = application.Query      // want `\[composition-root\]`
+	_ = application.Query.Get  // want `\[composition-root\]`
 	application.Expenses = nil // want `\[composition-root\]`
 }

@@ -14,16 +14,18 @@ import (
 )
 
 const (
-	RuleClosedLayers        = "closed-layers"
-	RuleLayerDeps           = "layer-deps"
-	RuleStdlibBoundaries    = "stdlib-boundaries"
-	RuleAdapterRootContract = "adapter-root-contracts"
-	RuleAppNoOutboundPorts  = "app-no-outbound-ports"
-	RuleAppCQRSShape        = "app-cqrs-shape"
-	RuleCompositionRoot     = "composition-root"
-	RuleAdapterIsolation    = "adapter-isolation"
-	RuleDomainIsolation     = "domain-isolation"
-	RuleDenyImports         = "deny-imports"
+	RuleClosedLayers           = "closed-layers"
+	RuleLayerDeps              = "layer-deps"
+	RuleStdlibBoundaries       = "stdlib-boundaries"
+	RuleAdapterRootContract    = "adapter-root-contracts"
+	RuleAppNoOutboundPorts     = "app-no-outbound-ports"
+	RuleAppCQRSShape           = "app-cqrs-shape"
+	RuleCompositionRoot        = "composition-root"
+	RuleAdapterIsolation       = "adapter-isolation"
+	RuleDomainIsolation        = "domain-isolation"
+	RuleDenyImports            = "deny-imports"
+	RuleDomainNoStructTags     = "domain-no-struct-tags"
+	RuleAdapterInterfaceGuards = "adapter-interface-guards"
 )
 
 var validRuleIDs = []string{
@@ -37,6 +39,8 @@ var validRuleIDs = []string{
 	RuleAdapterIsolation,
 	RuleDomainIsolation,
 	RuleDenyImports,
+	RuleDomainNoStructTags,
+	RuleAdapterInterfaceGuards,
 }
 
 type DenyImportRule struct {
