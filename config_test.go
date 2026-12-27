@@ -62,6 +62,23 @@ deny_imports:
 			},
 		},
 		{
+			name: "disabled rules accepts new rule ids",
+			yaml: `
+disabled_rules:
+  - domain-no-struct-tags
+  - adapter-interface-guards
+`,
+			check: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if cfg.RuleEnabled(RuleDomainNoStructTags) {
+					t.Fatalf("expected %s to be disabled", RuleDomainNoStructTags)
+				}
+				if cfg.RuleEnabled(RuleAdapterInterfaceGuards) {
+					t.Fatalf("expected %s to be disabled", RuleAdapterInterfaceGuards)
+				}
+			},
+		},
+		{
 			name:    "unknown field rejected",
 			yaml:    "unknown_key: true\n",
 			wantErr: "field unknown_key not found",

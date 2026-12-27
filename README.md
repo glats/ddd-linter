@@ -6,11 +6,13 @@ Architectural layer linter for Go DDD + CQRS projects following the `app-ddd` st
 
 - `closed-layers`: every package under `internal/` must belong to a declared layer (`domain`, `adapter`, `adapter/<impl>`, `app`, `app/command`, `app/query`, `port`, `port/<impl>`, `service`, `common`).
 - `layer-deps`: enforces strict internal and external import direction across layers (including blocking `adapter/<impl> -> app`, `port -> app/mock`, `service -> adapter/<impl>`, and `cmd -> domain`).
-- `stdlib-boundaries`: blocks infrastructure stdlib packages (`database/sql`, `net/http`, `os`, `os/exec`, `io/fs`, `encoding/json`, etc.) from inner layers.
+- `stdlib-boundaries`: blocks infrastructure stdlib packages (`database/sql`, `net/http`, `os`, `os/exec`, `io`, `context`, `encoding/json`, `encoding/gob`, `html/template`, etc.) from inner layers.
+- `domain-no-struct-tags`: forbids serialization and persistence struct tags (`json`, `xml`, `yaml`, `toml`, `db`, `sql`, `gorm`, `bson`, `form`, `query`, `header`, `protobuf`) inside `internal/domain`.
 - `adapter-root-contracts`: requires `internal/adapter` root to declare only interfaces.
+- `adapter-interface-guards`: requires each concrete `internal/adapter/<impl>` package (except `config` and subpackages) to assert at least one `internal/adapter` interface contract (`var _ adapter.<Port> = (*Impl)(nil)`).
 - `app-no-outbound-ports`: forbids outbound port or repository interfaces in `internal/app` root.
 - `app-cqrs-shape`: requires `internal/app` root to contain only `Application` (`Command` and `Query` fields), `Command`, and `Query` handler structs.
-- `composition-root`: forbids `cmd/` from calling `internal/app` constructors/functions, building `internal/app` structs, or mutating `*app.Application` fields directly.
+- `composition-root`: forbids `cmd/` from calling `internal/app` constructors/functions, building `internal/app` structs, mutating or inspecting `*app.Application` fields directly, or wiring concrete adapters without importing `internal/service`.
 - `adapter-isolation`: forbids `internal/adapter/<A>` from importing `internal/adapter/<B>` unless allowed in `.ddd-linter.yml`.
 - `domain-isolation`: forbids `internal/domain/<A>` from importing `internal/domain/<B>` unless allowed in `.ddd-linter.yml`.
 - `deny-imports`: custom import restrictions configured via `.ddd-linter.yml`.
