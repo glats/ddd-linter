@@ -881,6 +881,68 @@ func checkLoggingSingleLibrary(pass *analysis.Pass, cfg Config, pkgRel string, s
 		RuleLoggingSingleLibrary, pkgRel, impPath, allowed, allowed)
 }
 
+func implementsError(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	iface, ok := errorType.Underlying().(*types.Interface)
+	if !ok {
+		return false
+	}
+	return types.Implements(t, iface) || types.Implements(types.NewPointer(t), iface)
+}
+
+func isReadOnlyDomainAccessor(sig *types.Signature) bool {
+	if sig == nil || sig.Params().Len() != 0 || sig.Results().Len() != 1 {
+		return false
+	}
+	return !types.Identical(sig.Results().At(0).Type(), errorType)
+}
+
+func isDomainPackage(pkgPath, modulePath string) bool {
+	return pkgPath != "" && IsInternalImport(pkgPath, modulePath) && Classify(RelativePackage(pkgPath, modulePath)) == LayerDomain
+}
+
+func checkPortNoDomainLogic(pass *analysis.Pass, cfg Config, modulePath, pkgRel string, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RulePortNoDomainLogic) || (layer != LayerPortRoot && layer != LayerPortImpl) || modulePath == "" {
+		return
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.SelectorExpr:
+				fn, ok := pass.TypesInfo.Uses[node.Sel].(*types.Func)
+				if !ok {
+					return true
+				}
+				sig, ok := fn.Type().(*types.Signature)
+				if !ok {
+					return true
+				}
+				if sig.Recv() == nil {
+					if fn.Pkg() != nil && isDomainPackage(fn.Pkg().Path(), modulePath) {
+						pass.Reportf(node.Pos(), "[%s] port package %q cannot call or reference domain function %s.%s; route domain lookups, constructors, and business rules through internal/app",
+							RulePortNoDomainLogic, pkgRel, fn.Pkg().Name(), fn.Name())
+					}
+					return true
+				}
+				recvPkg := namedTypePackage(sig.Recv().Type())
+				if isDomainPackage(recvPkg, modulePath) && !implementsError(sig.Recv().Type()) && !isReadOnlyDomainAccessor(sig) {
+					pass.Reportf(node.Pos(), "[%s] port package %q cannot invoke domain behavior %s; keep ports limited to read-only accessors and route business logic through internal/app",
+						RulePortNoDomainLogic, pkgRel, fn.Name())
+				}
+			case *ast.CompositeLit:
+				t := pass.TypesInfo.TypeOf(node)
+				if isDomainPackage(namedTypePackage(t), modulePath) && !implementsError(t) {
+					pass.Reportf(node.Pos(), "[%s] port package %q cannot construct domain type %s directly; pass plain inputs to internal/app commands or queries",
+						RulePortNoDomainLogic, pkgRel, types.TypeString(t, nil))
+				}
+			}
+			return true
+		})
+	}
+}
+
 func checkDenyImport(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, spec *ast.ImportSpec, impPath string) {
 	if !cfg.RuleEnabled(RuleDenyImports) {
 		return

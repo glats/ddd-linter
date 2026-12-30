@@ -2,10 +2,12 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"clean/internal/app"
 	"clean/internal/app/command"
+	"clean/internal/domain/user"
 )
 
 type Handler struct{ app *app.Application }
@@ -16,6 +18,9 @@ type userResponse struct {
 
 func NewHandler(a *app.Application) http.Handler {
 	_ = command.CreateUser{}
-	_, _ = json.Marshal(userResponse{ID: "1"})
+	var u user.User
+	_, _ = json.Marshal(userResponse{ID: u.ID()})
+	var invalid user.InvalidError
+	_ = errors.As(nil, &invalid)
 	return http.NewServeMux()
 }
