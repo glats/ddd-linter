@@ -117,6 +117,7 @@ func checkImportsWithCfg(pass *analysis.Pass, cfg Config, modulePath, pkgRel str
 		for _, spec := range f.Imports {
 			impPath := strings.Trim(spec.Path.Value, `"`)
 			checkDenyImport(pass, cfg, pkgRel, layer, spec, impPath)
+			checkLoggingSingleLibrary(pass, cfg, pkgRel, spec, impPath)
 
 			if IsInternalImport(impPath, modulePath) {
 				targetRel := RelativePackage(impPath, modulePath)

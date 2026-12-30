@@ -15,8 +15,11 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.CheckTests {
 		t.Fatalf("CheckTests = true, want false")
 	}
-	if got := cfg.AllowExternal[string(LayerCommon)]; len(got) != 1 || got[0] != "github.com/rs/zerolog" {
-		t.Fatalf("AllowExternal[common] = %v, want [github.com/rs/zerolog]", got)
+	if cfg.Logger != DefaultLogger {
+		t.Fatalf("Logger = %q, want %q", cfg.Logger, DefaultLogger)
+	}
+	if len(cfg.AllowExternal) != 0 {
+		t.Fatalf("AllowExternal = %v, want empty map", cfg.AllowExternal)
 	}
 }
 
@@ -53,8 +56,11 @@ deny_imports:
 				if !cfg.PackageIgnored("internal/architecture") {
 					t.Fatalf("expected internal/architecture to be ignored")
 				}
-				if got := cfg.AllowExternal[string(LayerCommon)]; len(got) != 1 || got[0] != "github.com/rs/zerolog" {
-					t.Fatalf("AllowExternal[common] = %v, want default preserved", got)
+				if cfg.Logger != DefaultLogger {
+					t.Fatalf("Logger = %q, want %q", cfg.Logger, DefaultLogger)
+				}
+				if len(cfg.AllowExternal) != 0 {
+					t.Fatalf("AllowExternal = %v, want empty map", cfg.AllowExternal)
 				}
 				if len(cfg.DenyImports) != 1 || cfg.DenyImports[0].Pkg != "os/exec" {
 					t.Fatalf("DenyImports = %+v", cfg.DenyImports)
@@ -71,6 +77,7 @@ disabled_rules:
   - no-domain-direct-encoding
   - domain-encapsulation
   - cmd-thin-entrypoint
+  - logging-single-library
 `,
 			check: func(t *testing.T, cfg Config) {
 				t.Helper()
@@ -92,7 +99,25 @@ disabled_rules:
 				if cfg.RuleEnabled(RuleCmdThinEntrypoint) {
 					t.Fatalf("expected %s to be disabled", RuleCmdThinEntrypoint)
 				}
+				if cfg.RuleEnabled(RuleLoggingSingleLibrary) {
+					t.Fatalf("expected %s to be disabled", RuleLoggingSingleLibrary)
+				}
 			},
+		},
+		{
+			name: "custom logger accepted",
+			yaml: "logger: github.com/rs/zerolog\n",
+			check: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if cfg.Logger != "github.com/rs/zerolog" {
+					t.Fatalf("Logger = %q, want github.com/rs/zerolog", cfg.Logger)
+				}
+			},
+		},
+		{
+			name:    "unknown logger rejected",
+			yaml:    "logger: bogus\n",
+			wantErr: "unknown logger",
 		},
 		{
 			name:    "unknown field rejected",

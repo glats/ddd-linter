@@ -1,6 +1,8 @@
 package main
 
 import (
+	"log" // want `\[logging-single-library\]`
+
 	"violations/internal/adapter"        // want `\[cmd-thin-entrypoint\]`
 	"violations/internal/adapter/broken" // want `\[cmd-thin-entrypoint\]`
 	"violations/internal/app"
@@ -9,6 +11,7 @@ import (
 )
 
 func main() {
+	log.Println("bad")
 	var _ adapter.UserRepository
 	_ = broken.Impl{}
 	_ = alpha.A{}

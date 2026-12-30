@@ -73,3 +73,32 @@ func TestAnalyzerCustomConfig(t *testing.T) {
 		"custom/internal/adapter/shellbad",
 	)
 }
+
+func TestMatchLoggingLibrary(t *testing.T) {
+	tests := []struct {
+		imp     string
+		want    string
+		matched bool
+	}{
+		{imp: "log/slog", want: "log/slog", matched: true},
+		{imp: "log", want: "log", matched: true},
+		{imp: "github.com/rs/zerolog", want: "github.com/rs/zerolog", matched: true},
+		{imp: "github.com/rs/zerolog/log", want: "github.com/rs/zerolog", matched: true},
+		{imp: "go.uber.org/zap", want: "go.uber.org/zap", matched: true},
+		{imp: "go.uber.org/zap/zapcore", want: "go.uber.org/zap", matched: true},
+		{imp: "github.com/sirupsen/logrus", want: "github.com/sirupsen/logrus", matched: true},
+		{imp: "github.com/charmbracelet/log", want: "github.com/charmbracelet/log", matched: true},
+		{imp: "github.com/phuslu/log", want: "github.com/phuslu/log", matched: true},
+		{imp: "log/syslog", matched: false},
+		{imp: "fmt", matched: false},
+		{imp: "net/http", matched: false},
+		{imp: "example.com/myapp/internal/common/logger", matched: false},
+	}
+
+	for _, tt := range tests {
+		got, ok := matchLoggingLibrary(tt.imp)
+		if ok != tt.matched || got != tt.want {
+			t.Errorf("matchLoggingLibrary(%q) = (%q, %v), want (%q, %v)", tt.imp, got, ok, tt.want, tt.matched)
+		}
+	}
+}
