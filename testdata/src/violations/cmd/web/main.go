@@ -1,12 +1,16 @@
 package main
 
 import (
+	"violations/internal/adapter"        // want `\[cmd-thin-entrypoint\]`
+	"violations/internal/adapter/broken" // want `\[cmd-thin-entrypoint\]`
 	"violations/internal/app"
 	"violations/internal/domain/alpha" // want `\[layer-deps\]`
 	"violations/internal/service"
 )
 
 func main() {
+	var _ adapter.UserRepository
+	_ = broken.Impl{}
 	_ = alpha.A{}
 	application := service.NewApp()
 	_ = app.NewExtras()        // want `\[composition-root\]`

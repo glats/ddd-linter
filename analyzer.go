@@ -128,6 +128,7 @@ func checkImportsWithCfg(pass *analysis.Pass, cfg Config, modulePath, pkgRel str
 				}
 				checkAdapterIsolation(pass, cfg, pkgRel, layer, targetRel, targetLayer, spec)
 				checkDomainIsolation(pass, cfg, pkgRel, layer, targetRel, targetLayer, spec)
+				checkCmdThinEntrypoint(pass, cfg, pkgRel, layer, targetRel, targetLayer, spec)
 				continue
 			}
 
