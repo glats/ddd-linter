@@ -12,14 +12,38 @@ type badDTO struct {
 	A alpha.A `json:"a"` // want `\[no-domain-direct-encoding\]`
 }
 
+type untaggedResponse struct { // want `\[port-json-tags\]`
+	ID string
+}
+
+type partialResponse struct { // want `\[port-json-tags\]`
+	ID   string `json:"id"`
+	Name string
+}
+
+type nestedItem struct { // want `\[port-json-tags\]`
+	Label string
+}
+
+type parentResponse struct {
+	Items []nestedItem `json:"items"`
+}
+
+func writeJSON(body any) {
+	_ = json.NewEncoder(nil).Encode(body)
+}
+
 func Handle() error {
 	_ = mock.Repo{}
 	_, _ = json.Marshal(badDTO{}) // want `\[no-domain-direct-encoding\]`
 	var a alpha.A
 	_, _ = json.Marshal(map[string]any{"a": a}) // want `\[no-domain-direct-encoding\]`
-	_ = alpha.A{}                               // want `\[port-no-domain-logic\]`
-	_, _ = alpha.Encode(a)                      // want `\[port-no-domain-logic\]`
-	_ = alpha.Encode                            // want `\[port-no-domain-logic\]`
-	_ = a.Validate()                            // want `\[port-no-domain-logic\]`
+	writeJSON(map[string]any{"item": untaggedResponse{}})
+	_ = partialResponse{}
+	_ = parentResponse{}
+	_ = alpha.A{}          // want `\[port-no-domain-logic\]`
+	_, _ = alpha.Encode(a) // want `\[port-no-domain-logic\]`
+	_ = alpha.Encode       // want `\[port-no-domain-logic\]`
+	_ = a.Validate()       // want `\[port-no-domain-logic\]`
 	return sql.ErrNoRows
 }

@@ -94,6 +94,7 @@ func run(pass *analysis.Pass, fixedCfg *Config, configFlag string) (any, error) 
 	checkNoDomainDirectEncoding(pass, cfg, modulePath, layer, files)
 	checkCompositionRoot(pass, cfg, modulePath, pkgRel, layer, files)
 	checkPortNoDomainLogic(pass, cfg, modulePath, pkgRel, layer, files)
+	checkPortJSONTags(pass, cfg, pkgRel, layer, files)
 
 	return nil, nil
 }

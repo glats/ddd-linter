@@ -12,12 +12,17 @@ import (
 
 type Handler struct{ app *app.Application }
 
+type pageView struct {
+	Title string
+}
+
 type userResponse struct {
 	ID string `json:"id"`
 }
 
 func NewHandler(a *app.Application) http.Handler {
 	_ = command.CreateUser{}
+	_ = pageView{Title: "ok"}
 	var u user.User
 	_, _ = json.Marshal(userResponse{ID: u.ID()})
 	var invalid user.InvalidError
