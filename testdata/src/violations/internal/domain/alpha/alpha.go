@@ -9,7 +9,7 @@ import (
 	"violations/internal/domain/beta" // want `\[domain-isolation\]`
 )
 
-type A struct {
+type A struct { // want `\[domain-encapsulation\]`
 	ID   string `json:"id"` // want `\[domain-no-struct-tags\]`
 	Name string `db:"name"` // want `\[domain-no-struct-tags\]`
 	B    beta.B

@@ -728,6 +728,83 @@ func encodingCallTargetArg(pass *analysis.Pass, call *ast.CallExpr) (ast.Expr, s
 	return nil, ""
 }
 
+func checkDomainEncapsulation(pass *analysis.Pass, cfg Config, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleDomainEncapsulation) || layer != LayerDomain {
+		return
+	}
+	errorIface, _ := errorType.Underlying().(*types.Interface)
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok || !ast.IsExported(ts.Name.Name) {
+					continue
+				}
+				st, ok := ts.Type.(*ast.StructType)
+				if !ok || st.Fields == nil {
+					continue
+				}
+				if errorIface != nil {
+					if obj, ok := pass.TypesInfo.Defs[ts.Name].(*types.TypeName); ok {
+						t := obj.Type()
+						if types.Implements(t, errorIface) || types.Implements(types.NewPointer(t), errorIface) {
+							continue
+						}
+					}
+				}
+				exportedCount := 0
+				firstExported := ""
+				for _, field := range st.Fields.List {
+					if len(field.Names) > 0 {
+						for _, name := range field.Names {
+							if ast.IsExported(name.Name) {
+								exportedCount++
+								if firstExported == "" {
+									firstExported = name.Name
+								}
+							}
+						}
+						continue
+					}
+					if name := embeddedFieldName(field.Type); name != "" && ast.IsExported(name) {
+						exportedCount++
+						if firstExported == "" {
+							firstExported = name
+						}
+					}
+				}
+				if exportedCount > 0 {
+					pass.Reportf(ts.Name.Pos(), "[%s] exported domain struct %q exposes %d exported field(s) (e.g. %q); keep domain fields unexported and expose constructors, validation, and read-only methods",
+						RuleDomainEncapsulation, ts.Name.Name, exportedCount, firstExported)
+				}
+			}
+		}
+	}
+}
+
+func embeddedFieldName(expr ast.Expr) string {
+	for {
+		switch e := expr.(type) {
+		case *ast.StarExpr:
+			expr = e.X
+		case *ast.IndexExpr:
+			expr = e.X
+		case *ast.IndexListExpr:
+			expr = e.X
+		case *ast.Ident:
+			return e.Name
+		case *ast.SelectorExpr:
+			return e.Sel.Name
+		default:
+			return ""
+		}
+	}
+}
+
 func checkAdapterIsolation(pass *analysis.Pass, cfg Config, pkgRel string, srcLayer Layer, targetRel string, dstLayer Layer, spec *ast.ImportSpec) {
 	if !cfg.RuleEnabled(RuleAdapterIsolation) || srcLayer != LayerAdapterImpl || dstLayer != LayerAdapterImpl {
 		return
