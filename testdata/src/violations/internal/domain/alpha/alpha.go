@@ -18,4 +18,6 @@ type A struct { // want `\[domain-encapsulation\]`
 	Out  io.Writer
 }
 
+func (a A) Validate() error { return nil }
+
 func Encode(a A) ([]byte, error) { return json.Marshal(a) }

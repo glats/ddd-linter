@@ -31,6 +31,7 @@ const (
 	RuleDomainEncapsulation    = "domain-encapsulation"
 	RuleCmdThinEntrypoint      = "cmd-thin-entrypoint"
 	RuleLoggingSingleLibrary   = "logging-single-library"
+	RulePortNoDomainLogic      = "port-no-domain-logic"
 )
 
 const DefaultLogger = "log/slog"
@@ -63,6 +64,7 @@ var validRuleIDs = []string{
 	RuleDomainEncapsulation,
 	RuleCmdThinEntrypoint,
 	RuleLoggingSingleLibrary,
+	RulePortNoDomainLogic,
 }
 
 type DenyImportRule struct {

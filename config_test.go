@@ -78,6 +78,7 @@ disabled_rules:
   - domain-encapsulation
   - cmd-thin-entrypoint
   - logging-single-library
+  - port-no-domain-logic
 `,
 			check: func(t *testing.T, cfg Config) {
 				t.Helper()
@@ -101,6 +102,9 @@ disabled_rules:
 				}
 				if cfg.RuleEnabled(RuleLoggingSingleLibrary) {
 					t.Fatalf("expected %s to be disabled", RuleLoggingSingleLibrary)
+				}
+				if cfg.RuleEnabled(RulePortNoDomainLogic) {
+					t.Fatalf("expected %s to be disabled", RulePortNoDomainLogic)
 				}
 			},
 		},

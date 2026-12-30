@@ -6,6 +6,8 @@ type User struct {
 	id string
 }
 
+func (u User) ID() string { return u.id }
+
 type InvalidError struct {
 	Field string
 }

@@ -14,7 +14,12 @@ type badDTO struct {
 
 func Handle() error {
 	_ = mock.Repo{}
-	_, _ = json.Marshal(badDTO{})                        // want `\[no-domain-direct-encoding\]`
-	_, _ = json.Marshal(map[string]any{"a": alpha.A{}}) // want `\[no-domain-direct-encoding\]`
+	_, _ = json.Marshal(badDTO{}) // want `\[no-domain-direct-encoding\]`
+	var a alpha.A
+	_, _ = json.Marshal(map[string]any{"a": a}) // want `\[no-domain-direct-encoding\]`
+	_ = alpha.A{}                               // want `\[port-no-domain-logic\]`
+	_, _ = alpha.Encode(a)                      // want `\[port-no-domain-logic\]`
+	_ = alpha.Encode                            // want `\[port-no-domain-logic\]`
+	_ = a.Validate()                            // want `\[port-no-domain-logic\]`
 	return sql.ErrNoRows
 }
