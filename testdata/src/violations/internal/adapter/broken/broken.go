@@ -9,3 +9,7 @@ type Impl struct {
 	Cfg cfg.Config
 	App *app.Application
 }
+
+func MustInit() {
+	panic("boom") // want `\[no-panic-in-adapters\]`
+}

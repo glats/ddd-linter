@@ -80,6 +80,8 @@ disabled_rules:
   - logging-single-library
   - port-no-domain-logic
   - port-json-tags
+  - app-no-untracked-goroutines
+  - no-panic-in-adapters
 `,
 			check: func(t *testing.T, cfg Config) {
 				t.Helper()
@@ -109,6 +111,12 @@ disabled_rules:
 				}
 				if cfg.RuleEnabled(RulePortJSONTags) {
 					t.Fatalf("expected %s to be disabled", RulePortJSONTags)
+				}
+				if cfg.RuleEnabled(RuleAppNoUntrackedGoroutines) {
+					t.Fatalf("expected %s to be disabled", RuleAppNoUntrackedGoroutines)
+				}
+				if cfg.RuleEnabled(RuleNoPanicInAdapters) {
+					t.Fatalf("expected %s to be disabled", RuleNoPanicInAdapters)
 				}
 			},
 		},

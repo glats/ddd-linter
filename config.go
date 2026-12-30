@@ -31,8 +31,10 @@ const (
 	RuleDomainEncapsulation    = "domain-encapsulation"
 	RuleCmdThinEntrypoint      = "cmd-thin-entrypoint"
 	RuleLoggingSingleLibrary   = "logging-single-library"
-	RulePortNoDomainLogic      = "port-no-domain-logic"
-	RulePortJSONTags           = "port-json-tags"
+	RulePortNoDomainLogic        = "port-no-domain-logic"
+	RulePortJSONTags             = "port-json-tags"
+	RuleAppNoUntrackedGoroutines = "app-no-untracked-goroutines"
+	RuleNoPanicInAdapters        = "no-panic-in-adapters"
 )
 
 const DefaultLogger = "log/slog"
@@ -67,6 +69,8 @@ var validRuleIDs = []string{
 	RuleLoggingSingleLibrary,
 	RulePortNoDomainLogic,
 	RulePortJSONTags,
+	RuleAppNoUntrackedGoroutines,
+	RuleNoPanicInAdapters,
 }
 
 type DenyImportRule struct {

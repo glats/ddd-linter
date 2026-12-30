@@ -20,6 +20,8 @@ Architectural layer linter for Go DDD + CQRS projects following the `app-ddd` st
 - `logging-single-library`: enforces standardizing on a single logging library across the project (defaults to `log/slog`, e.g. configured via `slog.SetDefault`; configurable via `logger` in `.ddd-linter.yml`).
 - `port-no-domain-logic`: forbids `internal/port/...` from calling domain functions, constructing domain types directly, or invoking non-accessor domain methods, keeping ports limited to read-only accessors and domain error checks.
 - `port-json-tags`: requires every exported field on JSON-serialized structs in `internal/port/...` to carry an explicit `json:"..."` tag.
+- `app-no-untracked-goroutines`: forbids launching goroutines (`go ...`) inside `internal/app/command` and `internal/app/query` handlers.
+- `no-panic-in-adapters`: forbids calling `panic(...)` inside `internal/adapter` and `internal/adapter/<impl>` packages.
 - `adapter-isolation`: forbids `internal/adapter/<A>` from importing `internal/adapter/<B>` unless allowed in `.ddd-linter.yml`.
 - `domain-isolation`: forbids `internal/domain/<A>` from importing `internal/domain/<B>` unless allowed in `.ddd-linter.yml`.
 - `deny-imports`: custom import restrictions configured via `.ddd-linter.yml`.

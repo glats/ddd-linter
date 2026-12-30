@@ -95,6 +95,8 @@ func run(pass *analysis.Pass, fixedCfg *Config, configFlag string) (any, error) 
 	checkCompositionRoot(pass, cfg, modulePath, pkgRel, layer, files)
 	checkPortNoDomainLogic(pass, cfg, modulePath, pkgRel, layer, files)
 	checkPortJSONTags(pass, cfg, pkgRel, layer, files)
+	checkAppNoUntrackedGoroutines(pass, cfg, pkgRel, layer, files)
+	checkNoPanicInAdapters(pass, cfg, pkgRel, layer, files)
 
 	return nil, nil
 }

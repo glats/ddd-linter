@@ -1291,6 +1291,46 @@ func collectMarkedPortStructs(t types.Type, namedDecls map[*types.TypeName]portS
 	}
 }
 
+func checkAppNoUntrackedGoroutines(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleAppNoUntrackedGoroutines) || (layer != LayerAppCommand && layer != LayerAppQuery) {
+		return
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			goStmt, ok := n.(*ast.GoStmt)
+			if !ok {
+				return true
+			}
+			pass.Reportf(goStmt.Pos(), "[%s] %s package %q cannot launch untracked goroutines; run work synchronously or delegate background execution to a managed adapter/worker",
+				RuleAppNoUntrackedGoroutines, layer, pkgRel)
+			return true
+		})
+	}
+}
+
+func checkNoPanicInAdapters(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleNoPanicInAdapters) || (layer != LayerAdapterRoot && layer != LayerAdapterImpl) {
+		return
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			ident, ok := call.Fun.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			if builtin, ok := pass.TypesInfo.Uses[ident].(*types.Builtin); ok && builtin.Name() == "panic" {
+				pass.Reportf(call.Pos(), "[%s] adapter package %q cannot call panic; return an explicit error to the caller instead",
+					RuleNoPanicInAdapters, pkgRel)
+			}
+			return true
+		})
+	}
+}
+
 func checkDenyImport(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, spec *ast.ImportSpec, impPath string) {
 	if !cfg.RuleEnabled(RuleDenyImports) {
 		return
