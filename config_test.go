@@ -67,6 +67,7 @@ deny_imports:
 disabled_rules:
   - domain-no-struct-tags
   - adapter-interface-guards
+  - cqrs-strict-commands
 `,
 			check: func(t *testing.T, cfg Config) {
 				t.Helper()
@@ -75,6 +76,9 @@ disabled_rules:
 				}
 				if cfg.RuleEnabled(RuleAdapterInterfaceGuards) {
 					t.Fatalf("expected %s to be disabled", RuleAdapterInterfaceGuards)
+				}
+				if cfg.RuleEnabled(RuleCQRSStrictCommands) {
+					t.Fatalf("expected %s to be disabled", RuleCQRSStrictCommands)
 				}
 			},
 		},

@@ -89,6 +89,7 @@ func run(pass *analysis.Pass, fixedCfg *Config, configFlag string) (any, error) 
 	checkAdapterInterfaceGuards(pass, cfg, modulePath, pkgRel, layer, files)
 	checkAppNoOutboundPorts(pass, cfg, layer, files)
 	checkAppCQRSShape(pass, cfg, modulePath, layer, files)
+	checkCQRSStrictCommands(pass, cfg, layer, files)
 	checkCompositionRoot(pass, cfg, modulePath, pkgRel, layer, files)
 
 	return nil, nil

@@ -452,6 +452,109 @@ func hasBlankIdentifier(names []*ast.Ident) bool {
 	return false
 }
 
+var errorType = types.Universe.Lookup("error").Type()
+
+func returnsOnlyError(sig *types.Signature) bool {
+	if sig == nil {
+		return false
+	}
+	res := sig.Results()
+	return res.Len() == 1 && types.Identical(res.At(0).Type(), errorType)
+}
+
+func handleSignature(pass *analysis.Pass, t types.Type) *types.Signature {
+	if t == nil {
+		return nil
+	}
+	obj, _, _ := types.LookupFieldOrMethod(t, true, pass.Pkg, "Handle")
+	fn, ok := obj.(*types.Func)
+	if !ok {
+		return nil
+	}
+	sig, _ := fn.Type().(*types.Signature)
+	return sig
+}
+
+func checkCQRSStrictCommands(pass *analysis.Pass, cfg Config, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleCQRSStrictCommands) {
+		return
+	}
+	switch layer {
+	case LayerAppRoot:
+		for _, f := range files {
+			for _, decl := range f.Decls {
+				gen, ok := decl.(*ast.GenDecl)
+				if !ok || gen.Tok != token.TYPE {
+					continue
+				}
+				for _, spec := range gen.Specs {
+					ts, ok := spec.(*ast.TypeSpec)
+					if !ok || ts.Name.Name != "Command" {
+						continue
+					}
+					st, ok := ts.Type.(*ast.StructType)
+					if !ok || st.Fields == nil {
+						continue
+					}
+					for _, field := range st.Fields.List {
+						sig := handleSignature(pass, pass.TypesInfo.TypeOf(field.Type))
+						if sig == nil || returnsOnlyError(sig) {
+							continue
+						}
+						pos := field.Pos()
+						name := ""
+						if len(field.Names) > 0 {
+							pos = field.Names[0].Pos()
+							name = field.Names[0].Name
+						}
+						pass.Reportf(pos, "[%s] app.Command handler %q must return only error; commands mutate state and never return entities or DTOs (read state via internal/app/query instead)",
+							RuleCQRSStrictCommands, name)
+					}
+				}
+			}
+		}
+	case LayerAppCommand:
+		for _, f := range files {
+			for _, decl := range f.Decls {
+				switch d := decl.(type) {
+				case *ast.FuncDecl:
+					if d.Recv == nil || d.Name.Name != "Handle" {
+						continue
+					}
+					obj, ok := pass.TypesInfo.Defs[d.Name].(*types.Func)
+					if !ok {
+						continue
+					}
+					sig, _ := obj.Type().(*types.Signature)
+					if sig != nil && !returnsOnlyError(sig) {
+						pass.Reportf(d.Name.Pos(), "[%s] command handler Handle method must return only error; commands mutate state and never return entities or DTOs (read state via internal/app/query instead)",
+							RuleCQRSStrictCommands)
+					}
+				case *ast.GenDecl:
+					if d.Tok != token.TYPE {
+						continue
+					}
+					for _, spec := range d.Specs {
+						ts, ok := spec.(*ast.TypeSpec)
+						if !ok {
+							continue
+						}
+						obj, ok := pass.TypesInfo.Defs[ts.Name].(*types.TypeName)
+						if !ok || !types.IsInterface(obj.Type()) {
+							continue
+						}
+						sig := handleSignature(pass, obj.Type())
+						if sig != nil && !returnsOnlyError(sig) {
+							pass.Reportf(ts.Name.Pos(), "[%s] command handler type %q must return only error; commands mutate state and never return entities or DTOs (read state via internal/app/query instead)",
+								RuleCQRSStrictCommands, ts.Name.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func checkAdapterIsolation(pass *analysis.Pass, cfg Config, pkgRel string, srcLayer Layer, targetRel string, dstLayer Layer, spec *ast.ImportSpec) {
 	if !cfg.RuleEnabled(RuleAdapterIsolation) || srcLayer != LayerAdapterImpl || dstLayer != LayerAdapterImpl {
 		return

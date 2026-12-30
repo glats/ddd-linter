@@ -19,8 +19,9 @@ type Application struct {
 }
 
 type Command struct {
-	Do  decorator.CommandHandler[command.Do]
-	Raw string // want `\[app-cqrs-shape\]`
+	Do       decorator.CommandHandler[command.Do]
+	DoResult decorator.CommandResultHandler[command.Do, string] // want `\[cqrs-strict-commands\]`
+	Raw      string                                            // want `\[app-cqrs-shape\]`
 }
 
 type Query struct {

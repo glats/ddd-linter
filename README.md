@@ -12,6 +12,7 @@ Architectural layer linter for Go DDD + CQRS projects following the `app-ddd` st
 - `adapter-interface-guards`: requires each concrete `internal/adapter/<impl>` package (except `config` and subpackages) to assert at least one `internal/adapter` interface contract (`var _ adapter.<Port> = (*Impl)(nil)`).
 - `app-no-outbound-ports`: forbids outbound port or repository interfaces in `internal/app` root.
 - `app-cqrs-shape`: requires `internal/app` root to contain only `Application` (`Command` and `Query` fields), `Command`, and `Query` handler structs.
+- `cqrs-strict-commands`: requires command handlers in `internal/app` and `internal/app/command` to return only `error` (never entities or DTOs).
 - `composition-root`: forbids `cmd/` from calling `internal/app` constructors/functions, building `internal/app` structs, mutating or inspecting `*app.Application` fields directly, or wiring concrete adapters without importing `internal/service`.
 - `adapter-isolation`: forbids `internal/adapter/<A>` from importing `internal/adapter/<B>` unless allowed in `.ddd-linter.yml`.
 - `domain-isolation`: forbids `internal/domain/<A>` from importing `internal/domain/<B>` unless allowed in `.ddd-linter.yml`.
