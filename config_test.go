@@ -79,6 +79,7 @@ disabled_rules:
   - cmd-thin-entrypoint
   - logging-single-library
   - port-no-domain-logic
+  - port-json-tags
 `,
 			check: func(t *testing.T, cfg Config) {
 				t.Helper()
@@ -105,6 +106,9 @@ disabled_rules:
 				}
 				if cfg.RuleEnabled(RulePortNoDomainLogic) {
 					t.Fatalf("expected %s to be disabled", RulePortNoDomainLogic)
+				}
+				if cfg.RuleEnabled(RulePortJSONTags) {
+					t.Fatalf("expected %s to be disabled", RulePortJSONTags)
 				}
 			},
 		},

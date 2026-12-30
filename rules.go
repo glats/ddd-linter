@@ -943,6 +943,354 @@ func checkPortNoDomainLogic(pass *analysis.Pass, cfg Config, modulePath, pkgRel 
 	}
 }
 
+type portStructDecl struct {
+	name string
+	pos  token.Pos
+	st   *ast.StructType
+}
+
+func checkPortJSONTags(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RulePortJSONTags) || (layer != LayerPortRoot && layer != LayerPortImpl) {
+		return
+	}
+
+	namedDecls, anonDecls, seeds := indexPortStructs(pass, files)
+	forwarders := collectJSONForwarders(pass, files)
+
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if arg := jsonCallTargetArg(pass, call); arg != nil {
+				collectExprTypes(pass, arg, &seeds)
+			}
+			if fn := calledFunc(pass, call); fn != nil {
+				for _, idx := range forwarders[fn] {
+					if idx < len(call.Args) {
+						collectExprTypes(pass, call.Args[idx], &seeds)
+					}
+				}
+			}
+			return true
+		})
+	}
+
+	marked := map[token.Pos]portStructDecl{}
+	visited := map[types.Type]bool{}
+	for _, t := range seeds {
+		collectMarkedPortStructs(t, namedDecls, anonDecls, visited, marked)
+	}
+
+	decls := make([]portStructDecl, 0, len(marked))
+	for _, decl := range marked {
+		decls = append(decls, decl)
+	}
+	slices.SortFunc(decls, func(a, b portStructDecl) int {
+		if a.pos < b.pos {
+			return -1
+		}
+		if a.pos > b.pos {
+			return 1
+		}
+		return 0
+	})
+
+	for _, decl := range decls {
+		missing, firstMissing := missingJSONTagFields(decl.st)
+		if missing > 0 {
+			pass.Reportf(decl.pos, "[%s] JSON struct %q in port package %q has %d exported field(s) without an explicit json tag (e.g. %q); add explicit json:\"...\" tags to all serialized fields",
+				RulePortJSONTags, decl.name, pkgRel, missing, firstMissing)
+		}
+	}
+}
+
+func indexPortStructs(pass *analysis.Pass, files []*ast.File) (map[*types.TypeName]portStructDecl, map[*types.Struct]portStructDecl, []types.Type) {
+	namedDecls := map[*types.TypeName]portStructDecl{}
+	anonDecls := map[*types.Struct]portStructDecl{}
+	ownedByTypeSpec := map[*ast.StructType]bool{}
+	var seeds []types.Type
+
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			ts, ok := n.(*ast.TypeSpec)
+			if !ok {
+				return true
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				return true
+			}
+			ownedByTypeSpec[st] = true
+			obj, ok := pass.TypesInfo.Defs[ts.Name].(*types.TypeName)
+			if !ok {
+				return true
+			}
+			namedDecls[obj] = portStructDecl{name: ts.Name.Name, pos: ts.Name.Pos(), st: st}
+			if structHasAnyJSONTag(st) {
+				seeds = append(seeds, obj.Type())
+			}
+			return true
+		})
+	}
+
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			st, ok := n.(*ast.StructType)
+			if !ok || ownedByTypeSpec[st] {
+				return true
+			}
+			t, ok := pass.TypesInfo.TypeOf(st).(*types.Struct)
+			if !ok {
+				return true
+			}
+			anonDecls[t] = portStructDecl{name: "anonymous struct", pos: st.Pos(), st: st}
+			if structHasAnyJSONTag(st) {
+				seeds = append(seeds, t)
+			}
+			return true
+		})
+	}
+
+	return namedDecls, anonDecls, seeds
+}
+
+func structHasAnyJSONTag(st *ast.StructType) bool {
+	if st == nil || st.Fields == nil {
+		return false
+	}
+	for _, field := range st.Fields.List {
+		if fieldHasStructTag(field, "json") {
+			return true
+		}
+	}
+	return false
+}
+
+func fieldHasStructTag(field *ast.Field, key string) bool {
+	if field.Tag == nil {
+		return false
+	}
+	unquoted, err := strconv.Unquote(field.Tag.Value)
+	if err != nil {
+		return false
+	}
+	_, ok := reflect.StructTag(unquoted).Lookup(key)
+	return ok
+}
+
+func missingJSONTagFields(st *ast.StructType) (int, string) {
+	if st == nil || st.Fields == nil {
+		return 0, ""
+	}
+	missing := 0
+	firstMissing := ""
+	for _, field := range st.Fields.List {
+		if len(field.Names) == 0 {
+			continue
+		}
+		hasTag := fieldHasStructTag(field, "json")
+		for _, name := range field.Names {
+			if ast.IsExported(name.Name) && !hasTag {
+				missing++
+				if firstMissing == "" {
+					firstMissing = name.Name
+				}
+			}
+		}
+	}
+	return missing, firstMissing
+}
+
+func jsonCallTargetArg(pass *analysis.Pass, call *ast.CallExpr) ast.Expr {
+	arg, op := encodingCallTargetArg(pass, call)
+	if arg == nil || !strings.HasPrefix(op, "json.") {
+		return nil
+	}
+	return arg
+}
+
+func calledFunc(pass *analysis.Pass, call *ast.CallExpr) *types.Func {
+	switch fun := call.Fun.(type) {
+	case *ast.Ident:
+		fn, _ := pass.TypesInfo.Uses[fun].(*types.Func)
+		return fn
+	case *ast.SelectorExpr:
+		fn, _ := pass.TypesInfo.Uses[fun.Sel].(*types.Func)
+		return fn
+	default:
+		return nil
+	}
+}
+
+func paramVarFromExpr(pass *analysis.Pass, expr ast.Expr) *types.Var {
+	for {
+		switch e := expr.(type) {
+		case *ast.ParenExpr:
+			expr = e.X
+		case *ast.UnaryExpr:
+			if e.Op == token.AND {
+				expr = e.X
+				continue
+			}
+			return nil
+		case *ast.Ident:
+			v, _ := pass.TypesInfo.Uses[e].(*types.Var)
+			return v
+		default:
+			return nil
+		}
+	}
+}
+
+func collectJSONForwarders(pass *analysis.Pass, files []*ast.File) map[*types.Func][]int {
+	forwarders := map[*types.Func][]int{}
+	hasIdx := func(fn *types.Func, idx int) bool {
+		return slices.Contains(forwarders[fn], idx)
+	}
+
+	type funcParams struct {
+		fn     *types.Func
+		body   *ast.BlockStmt
+		params map[*types.Var]int
+	}
+	var funcs []funcParams
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			fn, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func)
+			if !ok {
+				continue
+			}
+			sig, ok := fn.Type().(*types.Signature)
+			if !ok || sig.Params().Len() == 0 {
+				continue
+			}
+			paramMap := map[*types.Var]int{}
+			for i := range sig.Params().Len() {
+				paramMap[sig.Params().At(i)] = i
+			}
+			funcs = append(funcs, funcParams{fn: fn, body: fd.Body, params: paramMap})
+		}
+	}
+
+	changed := true
+	for changed {
+		changed = false
+		for _, fp := range funcs {
+			ast.Inspect(fp.body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if arg := jsonCallTargetArg(pass, call); arg != nil {
+					if v := paramVarFromExpr(pass, arg); v != nil {
+						if idx, ok := fp.params[v]; ok && !hasIdx(fp.fn, idx) {
+							forwarders[fp.fn] = append(forwarders[fp.fn], idx)
+							changed = true
+						}
+					}
+				}
+				if callee := calledFunc(pass, call); callee != nil {
+					for _, calleeIdx := range forwarders[callee] {
+						if calleeIdx < len(call.Args) {
+							if v := paramVarFromExpr(pass, call.Args[calleeIdx]); v != nil {
+								if idx, ok := fp.params[v]; ok && !hasIdx(fp.fn, idx) {
+									forwarders[fp.fn] = append(forwarders[fp.fn], idx)
+									changed = true
+								}
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	return forwarders
+}
+
+func collectExprTypes(pass *analysis.Pass, expr ast.Expr, out *[]types.Type) {
+	for {
+		switch e := expr.(type) {
+		case *ast.ParenExpr:
+			expr = e.X
+		case *ast.UnaryExpr:
+			if e.Op == token.AND {
+				expr = e.X
+				continue
+			}
+			goto doneUnwrap
+		default:
+			goto doneUnwrap
+		}
+	}
+doneUnwrap:
+	if t := pass.TypesInfo.TypeOf(expr); t != nil {
+		*out = append(*out, t)
+	}
+	lit, ok := expr.(*ast.CompositeLit)
+	if !ok {
+		return
+	}
+	for _, elt := range lit.Elts {
+		val := elt
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			val = kv.Value
+		}
+		collectExprTypes(pass, val, out)
+	}
+}
+
+func collectMarkedPortStructs(t types.Type, namedDecls map[*types.TypeName]portStructDecl, anonDecls map[*types.Struct]portStructDecl, visited map[types.Type]bool, marked map[token.Pos]portStructDecl) {
+	if t == nil {
+		return
+	}
+	t = types.Unalias(t)
+	if visited[t] {
+		return
+	}
+	visited[t] = true
+
+	switch tt := t.(type) {
+	case *types.Pointer:
+		collectMarkedPortStructs(tt.Elem(), namedDecls, anonDecls, visited, marked)
+	case *types.Slice:
+		collectMarkedPortStructs(tt.Elem(), namedDecls, anonDecls, visited, marked)
+	case *types.Array:
+		collectMarkedPortStructs(tt.Elem(), namedDecls, anonDecls, visited, marked)
+	case *types.Map:
+		collectMarkedPortStructs(tt.Key(), namedDecls, anonDecls, visited, marked)
+		collectMarkedPortStructs(tt.Elem(), namedDecls, anonDecls, visited, marked)
+	case *types.Named:
+		if decl, ok := namedDecls[tt.Obj()]; ok {
+			marked[decl.pos] = decl
+		}
+		if st, ok := tt.Underlying().(*types.Struct); ok {
+			for i := range st.NumFields() {
+				f := st.Field(i)
+				if f.Exported() || f.Embedded() {
+					collectMarkedPortStructs(f.Type(), namedDecls, anonDecls, visited, marked)
+				}
+			}
+		}
+	case *types.Struct:
+		if decl, ok := anonDecls[tt]; ok {
+			marked[decl.pos] = decl
+		}
+		for i := range tt.NumFields() {
+			f := tt.Field(i)
+			if f.Exported() || f.Embedded() {
+				collectMarkedPortStructs(f.Type(), namedDecls, anonDecls, visited, marked)
+			}
+		}
+	}
+}
+
 func checkDenyImport(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, spec *ast.ImportSpec, impPath string) {
 	if !cfg.RuleEnabled(RuleDenyImports) {
 		return
