@@ -1,11 +1,11 @@
 package service
 
 import (
-	"violations/internal/adapter/broken" // want `\[layer-deps\]`
 	"violations/internal/app"
+	"violations/internal/port/web" // want `\[layer-deps\]`
 )
 
 func NewApp() *app.Application {
-	_ = broken.Impl{}
+	_ = web.Handle
 	return &app.Application{}
 }

@@ -29,6 +29,7 @@ const (
 	RuleCQRSStrictCommands     = "cqrs-strict-commands"
 	RuleNoDomainDirectEncoding = "no-domain-direct-encoding"
 	RuleDomainEncapsulation    = "domain-encapsulation"
+	RuleCmdThinEntrypoint      = "cmd-thin-entrypoint"
 )
 
 var validRuleIDs = []string{
@@ -47,6 +48,7 @@ var validRuleIDs = []string{
 	RuleCQRSStrictCommands,
 	RuleNoDomainDirectEncoding,
 	RuleDomainEncapsulation,
+	RuleCmdThinEntrypoint,
 }
 
 type DenyImportRule struct {

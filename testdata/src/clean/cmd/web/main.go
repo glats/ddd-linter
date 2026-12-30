@@ -3,14 +3,14 @@ package main
 import (
 	"net/http"
 
-	"clean/internal/adapter/sqlite"
+	"clean/internal/adapter/config"
 	"clean/internal/app"
 	"clean/internal/port/web"
 	"clean/internal/service"
 )
 
 func main() {
-	application := service.NewApp(sqlite.NewRepo(nil))
+	application := service.NewApp(config.Config{})
 	_ = newServer(application)
 }
 

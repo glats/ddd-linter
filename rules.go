@@ -38,7 +38,7 @@ func layerAllowsInternal(src, dst Layer) bool {
 	case LayerPortRoot, LayerPortImpl:
 		return dst == LayerDomain || dst == LayerAppRoot || dst == LayerAppCommand || dst == LayerAppQuery || dst == LayerPortRoot || dst == LayerPortImpl
 	case LayerService:
-		return dst == LayerAdapterRoot || dst == LayerDomain || dst == LayerAppRoot || dst == LayerAppCommand || dst == LayerAppQuery || dst == LayerCommon || dst == LayerService
+		return dst == LayerAdapterRoot || dst == LayerAdapterImpl || dst == LayerDomain || dst == LayerAppRoot || dst == LayerAppCommand || dst == LayerAppQuery || dst == LayerCommon || dst == LayerService
 	case LayerCommon:
 		return dst == LayerCommon
 	case LayerCmd:
@@ -56,8 +56,6 @@ func layerDepFix(src, dst Layer, targetRel string) string {
 		return "internal/app/mock is test-only; production ports must depend on internal/app contracts"
 	case (src == LayerPortRoot || src == LayerPortImpl) && (dst == LayerAdapterRoot || dst == LayerAdapterImpl):
 		return "route through an application command or query in internal/app instead of importing adapters from a port"
-	case src == LayerService && dst == LayerAdapterImpl:
-		return "accept an interface from internal/adapter in service.NewApp and wire the concrete adapter in cmd/"
 	case src == LayerCmd && dst == LayerDomain:
 		return "move domain orchestration behind internal/app and internal/service instead of calling domain types from cmd/"
 	case src == LayerCmd && (dst == LayerAppCommand || dst == LayerAppQuery):
@@ -840,6 +838,16 @@ func checkDomainIsolation(pass *analysis.Pass, cfg Config, pkgRel string, srcLay
 	}
 	pass.Reportf(spec.Pos(), "[%s] domain context %q cannot import sibling domain %q; keep bounded contexts decoupled or declare an exception in .ddd-linter.yml",
 		RuleDomainIsolation, srcCtx, dstCtx)
+}
+
+func checkCmdThinEntrypoint(pass *analysis.Pass, cfg Config, pkgRel string, srcLayer Layer, targetRel string, dstLayer Layer, spec *ast.ImportSpec) {
+	if !cfg.RuleEnabled(RuleCmdThinEntrypoint) || srcLayer != LayerCmd {
+		return
+	}
+	if dstLayer == LayerAdapterRoot || (dstLayer == LayerAdapterImpl && AdapterName(targetRel) != "config") {
+		pass.Reportf(spec.Pos(), "[%s] cmd/ package %q cannot import %q; keep cmd/ thin (config, flags, signals, transport) and wire adapters inside internal/service",
+			RuleCmdThinEntrypoint, pkgRel, targetRel)
+	}
 }
 
 func checkDenyImport(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, spec *ast.ImportSpec, impPath string) {
