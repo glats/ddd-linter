@@ -850,6 +850,37 @@ func checkCmdThinEntrypoint(pass *analysis.Pass, cfg Config, pkgRel string, srcL
 	}
 }
 
+func matchLoggingLibrary(impPath string) (string, bool) {
+	for _, lib := range knownLoggingLibraries {
+		if lib == "log" || lib == "log/slog" {
+			if impPath == lib {
+				return lib, true
+			}
+			continue
+		}
+		if impPath == lib || strings.HasPrefix(impPath, lib+"/") {
+			return lib, true
+		}
+	}
+	return "", false
+}
+
+func checkLoggingSingleLibrary(pass *analysis.Pass, cfg Config, pkgRel string, spec *ast.ImportSpec, impPath string) {
+	if !cfg.RuleEnabled(RuleLoggingSingleLibrary) {
+		return
+	}
+	matched, ok := matchLoggingLibrary(impPath)
+	if !ok {
+		return
+	}
+	allowed := cfg.EffectiveLogger()
+	if matched == allowed {
+		return
+	}
+	pass.Reportf(spec.Pos(), "[%s] package %q imports logging library %q, but this project standardizes on %q; unify logging on %q (or set logger in .ddd-linter.yml)",
+		RuleLoggingSingleLibrary, pkgRel, impPath, allowed, allowed)
+}
+
 func checkDenyImport(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, spec *ast.ImportSpec, impPath string) {
 	if !cfg.RuleEnabled(RuleDenyImports) {
 		return

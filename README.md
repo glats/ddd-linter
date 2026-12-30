@@ -17,6 +17,7 @@ Architectural layer linter for Go DDD + CQRS projects following the `app-ddd` st
 - `cqrs-strict-commands`: requires command handlers in `internal/app` and `internal/app/command` to return only `error` (never entities or DTOs).
 - `composition-root`: forbids `cmd/` from calling `internal/app` constructors/functions, building `internal/app` structs, mutating or inspecting `*app.Application` fields directly, or wiring concrete adapters without importing `internal/service`.
 - `cmd-thin-entrypoint`: forbids `cmd/` from importing `internal/adapter` or concrete `internal/adapter/<impl>` packages (except `internal/adapter/config`), keeping entrypoints thin and delegating adapter wiring to `internal/service`.
+- `logging-single-library`: enforces standardizing on a single logging library across the project (defaults to `log/slog`, e.g. configured via `slog.SetDefault`; configurable via `logger` in `.ddd-linter.yml`).
 - `adapter-isolation`: forbids `internal/adapter/<A>` from importing `internal/adapter/<B>` unless allowed in `.ddd-linter.yml`.
 - `domain-isolation`: forbids `internal/domain/<A>` from importing `internal/domain/<B>` unless allowed in `.ddd-linter.yml`.
 - `deny-imports`: custom import restrictions configured via `.ddd-linter.yml`.
@@ -42,6 +43,7 @@ ddd-linter -config .ddd-linter.yml ./...
 ```yaml
 module: app.ddd
 check_tests: false
+logger: log/slog
 disabled_rules: []
 ignore_packages:
   - internal/architecture
@@ -51,9 +53,6 @@ allow_adapter_deps:
 allow_domain_deps:
   moneyreport:
     - expense
-allow_external:
-  common:
-    - github.com/rs/zerolog
 deny_imports:
   - pkg: os/exec
     message: "Do not run external programs."

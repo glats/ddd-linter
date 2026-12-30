@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"net/http"
 
 	"clean/internal/adapter/config"
@@ -10,6 +11,7 @@ import (
 )
 
 func main() {
+	slog.Info("starting")
 	application := service.NewApp(config.Config{})
 	_ = newServer(application)
 }

@@ -30,7 +30,20 @@ const (
 	RuleNoDomainDirectEncoding = "no-domain-direct-encoding"
 	RuleDomainEncapsulation    = "domain-encapsulation"
 	RuleCmdThinEntrypoint      = "cmd-thin-entrypoint"
+	RuleLoggingSingleLibrary   = "logging-single-library"
 )
+
+const DefaultLogger = "log/slog"
+
+var knownLoggingLibraries = []string{
+	"log/slog",
+	"log",
+	"github.com/rs/zerolog",
+	"go.uber.org/zap",
+	"github.com/sirupsen/logrus",
+	"github.com/charmbracelet/log",
+	"github.com/phuslu/log",
+}
 
 var validRuleIDs = []string{
 	RuleClosedLayers,
@@ -49,6 +62,7 @@ var validRuleIDs = []string{
 	RuleNoDomainDirectEncoding,
 	RuleDomainEncapsulation,
 	RuleCmdThinEntrypoint,
+	RuleLoggingSingleLibrary,
 }
 
 type DenyImportRule struct {
@@ -61,6 +75,7 @@ type DenyImportRule struct {
 type Config struct {
 	Module           string              `yaml:"module"`
 	CheckTests       bool                `yaml:"check_tests"`
+	Logger           string              `yaml:"logger"`
 	DisabledRules    []string            `yaml:"disabled_rules"`
 	IgnorePackages   []string            `yaml:"ignore_packages"`
 	AllowAdapterDeps map[string][]string `yaml:"allow_adapter_deps"`
@@ -71,11 +86,10 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
+		Logger:           DefaultLogger,
 		AllowAdapterDeps: map[string][]string{},
 		AllowDomainDeps:  map[string][]string{},
-		AllowExternal: map[string][]string{
-			string(LayerCommon): {"github.com/rs/zerolog"},
-		},
+		AllowExternal:    map[string][]string{},
 	}
 }
 
@@ -99,6 +113,9 @@ func LoadConfig(path string) (Config, error) {
 
 	cfg.Module = strings.TrimSpace(parsed.Module)
 	cfg.CheckTests = parsed.CheckTests
+	if strings.TrimSpace(parsed.Logger) != "" {
+		cfg.Logger = strings.TrimSpace(parsed.Logger)
+	}
 	cfg.DisabledRules = parsed.DisabledRules
 	cfg.IgnorePackages = parsed.IgnorePackages
 	if parsed.AllowAdapterDeps != nil {
@@ -120,6 +137,9 @@ func LoadConfig(path string) (Config, error) {
 }
 
 func (c Config) Validate() error {
+	if c.Logger != "" && !slices.Contains(knownLoggingLibraries, c.Logger) {
+		return fmt.Errorf("unknown logger %q", c.Logger)
+	}
 	for _, id := range c.DisabledRules {
 		if !slices.Contains(validRuleIDs, id) {
 			return fmt.Errorf("unknown rule id %q", id)
@@ -141,6 +161,13 @@ func (c Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+func (c Config) EffectiveLogger() string {
+	if strings.TrimSpace(c.Logger) == "" {
+		return DefaultLogger
+	}
+	return strings.TrimSpace(c.Logger)
 }
 
 func (c Config) RuleEnabled(id string) bool {
