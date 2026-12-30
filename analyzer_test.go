@@ -48,7 +48,7 @@ func TestAnalyzerViolations(t *testing.T) {
 
 func TestAnalyzerCustomConfig(t *testing.T) {
 	cfg := DefaultConfig()
-	cfg.DisabledRules = []string{RuleAdapterInterfaceGuards}
+	cfg.DisabledRules = []string{RuleAdapterInterfaceGuards, RuleDomainEncapsulation}
 	cfg.AllowAdapterDeps = map[string][]string{
 		"romsource": {"romfetch"},
 	}

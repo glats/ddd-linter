@@ -28,6 +28,7 @@ const (
 	RuleAdapterInterfaceGuards = "adapter-interface-guards"
 	RuleCQRSStrictCommands     = "cqrs-strict-commands"
 	RuleNoDomainDirectEncoding = "no-domain-direct-encoding"
+	RuleDomainEncapsulation    = "domain-encapsulation"
 )
 
 var validRuleIDs = []string{
@@ -45,6 +46,7 @@ var validRuleIDs = []string{
 	RuleAdapterInterfaceGuards,
 	RuleCQRSStrictCommands,
 	RuleNoDomainDirectEncoding,
+	RuleDomainEncapsulation,
 }
 
 type DenyImportRule struct {

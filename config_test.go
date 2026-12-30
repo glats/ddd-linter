@@ -69,6 +69,7 @@ disabled_rules:
   - adapter-interface-guards
   - cqrs-strict-commands
   - no-domain-direct-encoding
+  - domain-encapsulation
 `,
 			check: func(t *testing.T, cfg Config) {
 				t.Helper()
@@ -83,6 +84,9 @@ disabled_rules:
 				}
 				if cfg.RuleEnabled(RuleNoDomainDirectEncoding) {
 					t.Fatalf("expected %s to be disabled", RuleNoDomainDirectEncoding)
+				}
+				if cfg.RuleEnabled(RuleDomainEncapsulation) {
+					t.Fatalf("expected %s to be disabled", RuleDomainEncapsulation)
 				}
 			},
 		},
