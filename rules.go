@@ -555,6 +555,179 @@ func checkCQRSStrictCommands(pass *analysis.Pass, cfg Config, layer Layer, files
 	}
 }
 
+var encodingStructTags = []string{"json", "xml", "yaml", "toml"}
+
+func checkNoDomainDirectEncoding(pass *analysis.Pass, cfg Config, modulePath string, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleNoDomainDirectEncoding) || modulePath == "" {
+		return
+	}
+	if layer == LayerDomain || layer == LayerOther || layer == LayerUnclassified {
+		return
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.StructType:
+				if node.Fields == nil {
+					return true
+				}
+				for _, field := range node.Fields.List {
+					if field.Tag == nil {
+						continue
+					}
+					unquoted, err := strconv.Unquote(field.Tag.Value)
+					if err != nil {
+						continue
+					}
+					tag := reflect.StructTag(unquoted)
+					if !hasAnyStructTag(tag, encodingStructTags) {
+						continue
+					}
+					if domainType := findDomainStruct(pass.TypesInfo.TypeOf(field.Type), modulePath, map[types.Type]bool{}); domainType != "" {
+						pass.Reportf(field.Pos(), "[%s] serialized struct field cannot embed domain type %s directly; map it to a dedicated DTO or persistence model",
+							RuleNoDomainDirectEncoding, domainType)
+					}
+				}
+			case *ast.CallExpr:
+				arg, op := encodingCallTargetArg(pass, node)
+				if arg == nil {
+					return true
+				}
+				if domainType := findDomainStructInExpr(pass, arg, modulePath); domainType != "" {
+					pass.Reportf(node.Pos(), "[%s] %s cannot directly encode or decode domain type %s; map it to a dedicated DTO or persistence model",
+						RuleNoDomainDirectEncoding, op, domainType)
+				}
+			}
+			return true
+		})
+	}
+}
+
+func hasAnyStructTag(tag reflect.StructTag, keys []string) bool {
+	for _, key := range keys {
+		if _, ok := tag.Lookup(key); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func findDomainStruct(t types.Type, modulePath string, visited map[types.Type]bool) string {
+	if t == nil || modulePath == "" {
+		return ""
+	}
+	t = types.Unalias(t)
+	if visited[t] {
+		return ""
+	}
+	visited[t] = true
+
+	switch tt := t.(type) {
+	case *types.Pointer:
+		return findDomainStruct(tt.Elem(), modulePath, visited)
+	case *types.Slice:
+		return findDomainStruct(tt.Elem(), modulePath, visited)
+	case *types.Array:
+		return findDomainStruct(tt.Elem(), modulePath, visited)
+	case *types.Map:
+		if found := findDomainStruct(tt.Key(), modulePath, visited); found != "" {
+			return found
+		}
+		return findDomainStruct(tt.Elem(), modulePath, visited)
+	case *types.Named:
+		if obj := tt.Obj(); obj != nil && obj.Pkg() != nil {
+			pkgPath := obj.Pkg().Path()
+			if IsInternalImport(pkgPath, modulePath) && Classify(RelativePackage(pkgPath, modulePath)) == LayerDomain {
+				if _, isStruct := tt.Underlying().(*types.Struct); isStruct {
+					return obj.Pkg().Name() + "." + obj.Name()
+				}
+				return ""
+			}
+		}
+		if st, ok := tt.Underlying().(*types.Struct); ok {
+			return findDomainStructInStruct(st, modulePath, visited)
+		}
+		return ""
+	case *types.Struct:
+		return findDomainStructInStruct(tt, modulePath, visited)
+	default:
+		return ""
+	}
+}
+
+func findDomainStructInStruct(st *types.Struct, modulePath string, visited map[types.Type]bool) string {
+	for i := range st.NumFields() {
+		field := st.Field(i)
+		if !field.Exported() {
+			continue
+		}
+		if found := findDomainStruct(field.Type(), modulePath, visited); found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
+func findDomainStructInExpr(pass *analysis.Pass, expr ast.Expr, modulePath string) string {
+	if found := findDomainStruct(pass.TypesInfo.TypeOf(expr), modulePath, map[types.Type]bool{}); found != "" {
+		return found
+	}
+	lit, ok := expr.(*ast.CompositeLit)
+	if !ok {
+		return ""
+	}
+	for _, elt := range lit.Elts {
+		val := elt
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			val = kv.Value
+		}
+		if found := findDomainStruct(pass.TypesInfo.TypeOf(val), modulePath, map[types.Type]bool{}); found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
+func encodingCallTargetArg(pass *analysis.Pass, call *ast.CallExpr) (ast.Expr, string) {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return nil, ""
+	}
+	fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func)
+	if !ok || fn.Pkg() == nil {
+		return nil, ""
+	}
+	pkgPath := fn.Pkg().Path()
+	if pkgPath != "encoding/json" && pkgPath != "encoding/xml" {
+		return nil, ""
+	}
+	sig, _ := fn.Type().(*types.Signature)
+	if sig == nil {
+		return nil, ""
+	}
+	op := fn.Pkg().Name() + "." + fn.Name()
+	if sig.Recv() == nil {
+		switch fn.Name() {
+		case "Marshal", "MarshalIndent":
+			if len(call.Args) >= 1 {
+				return call.Args[0], op
+			}
+		case "Unmarshal":
+			if len(call.Args) >= 2 {
+				return call.Args[1], op
+			}
+		}
+		return nil, ""
+	}
+	switch fn.Name() {
+	case "Encode", "Decode":
+		if len(call.Args) >= 1 {
+			return call.Args[0], op
+		}
+	}
+	return nil, ""
+}
+
 func checkAdapterIsolation(pass *analysis.Pass, cfg Config, pkgRel string, srcLayer Layer, targetRel string, dstLayer Layer, spec *ast.ImportSpec) {
 	if !cfg.RuleEnabled(RuleAdapterIsolation) || srcLayer != LayerAdapterImpl || dstLayer != LayerAdapterImpl {
 		return

@@ -68,6 +68,7 @@ disabled_rules:
   - domain-no-struct-tags
   - adapter-interface-guards
   - cqrs-strict-commands
+  - no-domain-direct-encoding
 `,
 			check: func(t *testing.T, cfg Config) {
 				t.Helper()
@@ -79,6 +80,9 @@ disabled_rules:
 				}
 				if cfg.RuleEnabled(RuleCQRSStrictCommands) {
 					t.Fatalf("expected %s to be disabled", RuleCQRSStrictCommands)
+				}
+				if cfg.RuleEnabled(RuleNoDomainDirectEncoding) {
+					t.Fatalf("expected %s to be disabled", RuleNoDomainDirectEncoding)
 				}
 			},
 		},
