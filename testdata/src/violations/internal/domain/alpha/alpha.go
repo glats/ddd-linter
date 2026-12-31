@@ -9,6 +9,10 @@ import (
 	"violations/internal/domain/beta" // want `\[domain-isolation\]`
 )
 
+type Status string // want `\[domain-struct-enums\]`
+
+const StatusOpen Status = "open"
+
 type A struct { // want `\[domain-encapsulation\]`
 	ID   string `json:"id"` // want `\[domain-no-struct-tags\]`
 	Name string `db:"name"` // want `\[domain-no-struct-tags\]`
@@ -16,6 +20,15 @@ type A struct { // want `\[domain-encapsulation\]`
 	DB   *sql.DB
 	Ctx  context.Context
 	Out  io.Writer
+	tags []string
+}
+
+func NewA(tags []string) A {
+	return A{tags: tags} // want `\[domain-defensive-copy\]`
+}
+
+func (a A) Tags() []string {
+	return a.tags // want `\[domain-defensive-copy\]`
 }
 
 func (a A) Validate() error { return nil }

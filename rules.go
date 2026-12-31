@@ -1445,6 +1445,202 @@ func condChecksAppHandler(pass *analysis.Pass, modulePath string, cond ast.Expr)
 	return matched
 }
 
+func checkDomainDefensiveCopy(pass *analysis.Pass, cfg Config, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleDomainDefensiveCopy) || layer != LayerDomain {
+		return
+	}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || !fd.Name.IsExported() || fd.Body == nil {
+				continue
+			}
+
+			var recvObj types.Object
+			if fd.Recv != nil && len(fd.Recv.List) > 0 && len(fd.Recv.List[0].Names) > 0 {
+				recvObj = pass.TypesInfo.Defs[fd.Recv.List[0].Names[0]]
+			}
+			if recvObj != nil {
+				ast.Inspect(fd.Body, func(n ast.Node) bool {
+					ret, ok := n.(*ast.ReturnStmt)
+					if !ok {
+						return true
+					}
+					for _, res := range ret.Results {
+						sel, ok := res.(*ast.SelectorExpr)
+						if !ok {
+							continue
+						}
+						ident, ok := sel.X.(*ast.Ident)
+						if !ok || pass.TypesInfo.Uses[ident] != recvObj {
+							continue
+						}
+						if isSliceOrMap(pass.TypesInfo.TypeOf(sel)) {
+							pass.Reportf(sel.Pos(), "[%s] domain getter %q returns internal slice/map field %q without a defensive copy; return slices.Clone/maps.Clone or a copy",
+								RuleDomainDefensiveCopy, fd.Name.Name, sel.Sel.Name)
+						}
+					}
+					return true
+				})
+			}
+
+			paramVars := map[*types.Var]bool{}
+			if fd.Type.Params != nil {
+				for _, field := range fd.Type.Params.List {
+					for _, name := range field.Names {
+						if obj, ok := pass.TypesInfo.Defs[name].(*types.Var); ok && isSliceOrMap(obj.Type()) {
+							paramVars[obj] = true
+						}
+					}
+				}
+			}
+			if len(paramVars) > 0 {
+				ast.Inspect(fd.Body, func(n ast.Node) bool {
+					switch node := n.(type) {
+					case *ast.CompositeLit:
+						if !isStructType(pass.TypesInfo.TypeOf(node)) {
+							return true
+						}
+						for _, elt := range node.Elts {
+							kv, ok := elt.(*ast.KeyValueExpr)
+							if !ok {
+								continue
+							}
+							ident, ok := kv.Value.(*ast.Ident)
+							if !ok {
+								continue
+							}
+							if v, ok := pass.TypesInfo.Uses[ident].(*types.Var); ok && paramVars[v] {
+								pass.Reportf(kv.Value.Pos(), "[%s] domain function %q stores caller slice/map parameter %q directly without a defensive copy; clone it with slices.Clone/maps.Clone",
+									RuleDomainDefensiveCopy, fd.Name.Name, ident.Name)
+							}
+						}
+					case *ast.AssignStmt:
+						if node.Tok != token.ASSIGN || len(node.Lhs) != len(node.Rhs) {
+							return true
+						}
+						for i, lhs := range node.Lhs {
+							if _, ok := lhs.(*ast.SelectorExpr); !ok {
+								continue
+							}
+							ident, ok := node.Rhs[i].(*ast.Ident)
+							if !ok {
+								continue
+							}
+							if v, ok := pass.TypesInfo.Uses[ident].(*types.Var); ok && paramVars[v] {
+								pass.Reportf(node.Rhs[i].Pos(), "[%s] domain function %q stores caller slice/map parameter %q directly without a defensive copy; clone it with slices.Clone/maps.Clone",
+									RuleDomainDefensiveCopy, fd.Name.Name, ident.Name)
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+}
+
+func isSliceOrMap(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Underlying().(type) {
+	case *types.Slice, *types.Map:
+		return true
+	default:
+		return false
+	}
+}
+
+func isStructType(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	_, ok := t.Underlying().(*types.Struct)
+	return ok
+}
+
+type enumTypeDecl struct {
+	pos        token.Pos
+	name       string
+	underlying string
+	flagged    bool
+}
+
+func checkDomainStructEnums(pass *analysis.Pass, cfg Config, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleDomainStructEnums) || layer != LayerDomain {
+		return
+	}
+	primitiveTypes := map[*types.TypeName]*enumTypeDecl{}
+	var ordered []*enumTypeDecl
+
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				tn, ok := pass.TypesInfo.Defs[ts.Name].(*types.TypeName)
+				if !ok {
+					continue
+				}
+				basic, ok := tn.Type().Underlying().(*types.Basic)
+				if !ok || basic.Info()&(types.IsString|types.IsInteger) == 0 {
+					continue
+				}
+				entry := &enumTypeDecl{pos: ts.Name.Pos(), name: ts.Name.Name, underlying: basic.Name()}
+				primitiveTypes[tn] = entry
+				ordered = append(ordered, entry)
+			}
+		}
+	}
+
+	if len(primitiveTypes) == 0 {
+		return
+	}
+
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for _, name := range vs.Names {
+					obj := pass.TypesInfo.Defs[name]
+					if obj == nil {
+						continue
+					}
+					named, ok := obj.Type().(*types.Named)
+					if !ok {
+						continue
+					}
+					if entry, exists := primitiveTypes[named.Obj()]; exists {
+						entry.flagged = true
+					}
+				}
+			}
+		}
+	}
+
+	for _, entry := range ordered {
+		if !entry.flagged {
+			continue
+		}
+		pass.Reportf(entry.pos, "[%s] type %q defines an enum over primitive type %s; use an immutable struct enum (type %s struct { slug string }) with var values and a FromString constructor",
+			RuleDomainStructEnums, entry.name, entry.underlying, entry.name)
+	}
+}
+
 func checkDenyImport(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, spec *ast.ImportSpec, impPath string) {
 	if !cfg.RuleEnabled(RuleDenyImports) {
 		return

@@ -37,6 +37,8 @@ const (
 	RuleNoPanicInAdapters        = "no-panic-in-adapters"
 	RuleNoDTONaming              = "no-dto-naming"
 	RulePortStaticRoutes         = "port-static-routes"
+	RuleDomainDefensiveCopy      = "domain-defensive-copy"
+	RuleDomainStructEnums        = "domain-struct-enums"
 )
 
 const DefaultLogger = "log/slog"
@@ -75,6 +77,8 @@ var validRuleIDs = []string{
 	RuleNoPanicInAdapters,
 	RuleNoDTONaming,
 	RulePortStaticRoutes,
+	RuleDomainDefensiveCopy,
+	RuleDomainStructEnums,
 }
 
 type DenyImportRule struct {

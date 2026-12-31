@@ -9,6 +9,8 @@ Architectural layer linter for Go DDD + CQRS projects following the `app-ddd` st
 - `stdlib-boundaries`: blocks infrastructure stdlib packages (`database/sql`, `net/http`, `os`, `os/exec`, `io`, `context`, `encoding/json`, `encoding/gob`, `html/template`, etc.) from inner layers.
 - `domain-no-struct-tags`: forbids serialization and persistence struct tags (`json`, `xml`, `yaml`, `toml`, `db`, `sql`, `gorm`, `bson`, `form`, `query`, `header`, `protobuf`) inside `internal/domain`.
 - `domain-encapsulation`: requires exported non-error structs in `internal/domain` to keep fields unexported behind constructors, validation, and read-only methods.
+- `domain-defensive-copy`: requires exported domain constructors, options, and getters to clone slice/map parameters and fields instead of exposing internal mutable state.
+- `domain-struct-enums`: forbids primitive `const`-backed enums in `internal/domain`; use immutable struct enums with `var` values and a `FromString` constructor.
 - `no-domain-direct-encoding`: forbids serializing or deserializing `internal/domain` structs directly with `encoding/json` or `encoding/xml`, or embedding them in serialized structs outside `internal/domain`.
 - `adapter-root-contracts`: requires `internal/adapter` root to declare only interfaces.
 - `adapter-interface-guards`: requires each concrete `internal/adapter/<impl>` package (except `config` and subpackages) to assert at least one `internal/adapter` interface contract (`var _ adapter.<Port> = (*Impl)(nil)`).
