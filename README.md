@@ -5,7 +5,7 @@ Architectural layer linter for Go DDD + CQRS projects following the `app-ddd` st
 ## Rules
 
 - `closed-layers`: every package under `internal/` must belong to a declared layer (`domain`, `adapter`, `adapter/<impl>`, `app`, `app/command`, `app/query`, `port`, `port/<impl>`, `service`, `common`).
-- `layer-deps`: enforces strict internal and external import direction across layers (including blocking `adapter/<impl> -> app`, `port -> app/mock`, `service -> port`, and `cmd -> domain`).
+- `layer-deps`: enforces strict internal and external import direction across layers (including blocking `adapter/<impl> -> app`, `port -> app/mock`, `service -> port`, and `cmd -> domain`, while allowing `port -> internal/common/model` for shared pagination/value wrappers).
 - `stdlib-boundaries`: blocks infrastructure stdlib packages (`database/sql`, `net/http`, `os`, `os/exec`, `io`, `context`, `encoding/json`, `encoding/gob`, `html/template`, etc.) from inner layers.
 - `domain-no-struct-tags`: forbids serialization and persistence struct tags (`json`, `xml`, `yaml`, `toml`, `db`, `sql`, `gorm`, `bson`, `form`, `query`, `header`, `protobuf`) inside `internal/domain`.
 - `domain-encapsulation`: requires exported non-error structs in `internal/domain` to keep fields unexported behind constructors, validation, and read-only methods.
@@ -20,6 +20,8 @@ Architectural layer linter for Go DDD + CQRS projects following the `app-ddd` st
 - `logging-single-library`: enforces standardizing on a single logging library across the project (defaults to `log/slog`, e.g. configured via `slog.SetDefault`; configurable via `logger` in `.ddd-linter.yml`).
 - `port-no-domain-logic`: forbids `internal/port/...` from calling domain functions, constructing domain types directly, or invoking non-accessor domain methods, keeping ports limited to read-only accessors and domain error checks.
 - `port-json-tags`: requires every exported field on JSON-serialized structs in `internal/port/...` to carry an explicit `json:"..."` tag.
+- `no-dto-naming`: forbids `*_dto.go` file names and `*DTO` / `*Dto` type suffixes; name transport types and files by role (`responses.go`, `requests.go`, `Response`, `Request`).
+- `port-static-routes`: forbids conditional route registration in `internal/port/...` based on nil-checks of `app.Query.*` or `app.Command.*`; mount routes statically and wire all handlers in `internal/service`.
 - `app-no-untracked-goroutines`: forbids launching goroutines (`go ...`) inside `internal/app/command` and `internal/app/query` handlers.
 - `no-panic-in-adapters`: forbids calling `panic(...)` inside `internal/adapter` and `internal/adapter/<impl>` packages.
 - `adapter-isolation`: forbids `internal/adapter/<A>` from importing `internal/adapter/<B>` unless allowed in `.ddd-linter.yml`.

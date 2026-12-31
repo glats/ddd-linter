@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -21,7 +22,7 @@ func checkClosedLayers(pass *analysis.Pass, cfg Config, pkgRel string, layer Lay
 		RuleClosedLayers, pkgRel)
 }
 
-func layerAllowsInternal(src, dst Layer) bool {
+func layerAllowsInternal(src, dst Layer, targetRel string) bool {
 	switch src {
 	case LayerDomain:
 		return dst == LayerDomain
@@ -36,6 +37,9 @@ func layerAllowsInternal(src, dst Layer) bool {
 	case LayerAppQuery:
 		return dst == LayerAdapterRoot || dst == LayerDomain || dst == LayerAppQuery || dst == LayerCommon
 	case LayerPortRoot, LayerPortImpl:
+		if dst == LayerCommon && (targetRel == "internal/common/model" || strings.HasPrefix(targetRel, "internal/common/model/")) {
+			return true
+		}
 		return dst == LayerDomain || dst == LayerAppRoot || dst == LayerAppCommand || dst == LayerAppQuery || dst == LayerPortRoot || dst == LayerPortImpl
 	case LayerService:
 		return dst == LayerAdapterRoot || dst == LayerAdapterImpl || dst == LayerDomain || dst == LayerAppRoot || dst == LayerAppCommand || dst == LayerAppQuery || dst == LayerCommon || dst == LayerService
@@ -1329,6 +1333,116 @@ func checkNoPanicInAdapters(pass *analysis.Pass, cfg Config, pkgRel string, laye
 			return true
 		})
 	}
+}
+
+func checkNoDTONaming(pass *analysis.Pass, cfg Config, files []*ast.File) {
+	if !cfg.RuleEnabled(RuleNoDTONaming) {
+		return
+	}
+	for _, f := range files {
+		filename := filepath.Base(pass.Fset.Position(f.Package).Filename)
+		if strings.HasSuffix(strings.ToLower(filename), "_dto.go") {
+			pass.Reportf(f.Name.Pos(), "[%s] file %q uses forbidden _dto suffix; name transport files by role (e.g. responses.go, requests.go, types.go)",
+				RuleNoDTONaming, filename)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			ts, ok := n.(*ast.TypeSpec)
+			if !ok {
+				return true
+			}
+			if strings.HasSuffix(ts.Name.Name, "DTO") || strings.HasSuffix(ts.Name.Name, "Dto") {
+				pass.Reportf(ts.Name.Pos(), "[%s] type %q uses forbidden DTO suffix; name types by role (e.g. Response, Request, Payload)",
+					RuleNoDTONaming, ts.Name.Name)
+			}
+			return true
+		})
+	}
+}
+
+var routeRegistrationMethods = map[string]bool{
+	"Handle":        true,
+	"HandleFunc":    true,
+	"HandlePattern": true,
+	"Get":           true,
+	"Post":          true,
+	"Put":           true,
+	"Patch":         true,
+	"Delete":        true,
+	"Head":          true,
+	"Options":       true,
+	"Route":         true,
+	"Mount":         true,
+	"Group":         true,
+}
+
+func checkPortStaticRoutes(pass *analysis.Pass, cfg Config, modulePath, pkgRel string, layer Layer, files []*ast.File) {
+	if !cfg.RuleEnabled(RulePortStaticRoutes) || (layer != LayerPortRoot && layer != LayerPortImpl) || modulePath == "" {
+		return
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			ifStmt, ok := n.(*ast.IfStmt)
+			if !ok {
+				return true
+			}
+			hasRoute := containsRouteRegistration(ifStmt.Body) || (ifStmt.Else != nil && containsRouteRegistration(ifStmt.Else))
+			if hasRoute && condChecksAppHandler(pass, modulePath, ifStmt.Cond) {
+				pass.Reportf(ifStmt.Pos(), "[%s] port package %q conditionally registers routes based on application handler availability; mount routes statically and wire all handlers in internal/service",
+					RulePortStaticRoutes, pkgRel)
+			}
+			return true
+		})
+	}
+}
+
+func containsRouteRegistration(node ast.Node) bool {
+	found := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if ok && routeRegistrationMethods[sel.Sel.Name] {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func condChecksAppHandler(pass *analysis.Pass, modulePath string, cond ast.Expr) bool {
+	appPkg := modulePath + "/internal/app"
+	appQueryPkg := modulePath + "/internal/app/query"
+	appCommandPkg := modulePath + "/internal/app/command"
+	decoratorPkg := modulePath + "/internal/common/decorator"
+
+	matched := false
+	ast.Inspect(cond, func(n ast.Node) bool {
+		if matched {
+			return false
+		}
+		var expr ast.Expr
+		switch v := n.(type) {
+		case *ast.SelectorExpr:
+			expr = v
+		case *ast.Ident:
+			expr = v
+		default:
+			return true
+		}
+		pkgPath := namedTypePackage(pass.TypesInfo.TypeOf(expr))
+		if pkgPath == appPkg || pkgPath == appQueryPkg || pkgPath == appCommandPkg || pkgPath == decoratorPkg {
+			matched = true
+			return false
+		}
+		return true
+	})
+	return matched
 }
 
 func checkDenyImport(pass *analysis.Pass, cfg Config, pkgRel string, layer Layer, spec *ast.ImportSpec, impPath string) {

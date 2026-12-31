@@ -7,6 +7,7 @@ import (
 
 	"clean/internal/app"
 	"clean/internal/app/command"
+	"clean/internal/common/model"
 	"clean/internal/domain/user"
 )
 
@@ -23,9 +24,12 @@ type userResponse struct {
 func NewHandler(a *app.Application) http.Handler {
 	_ = command.CreateUser{}
 	_ = pageView{Title: "ok"}
+	_ = model.Paginator[string]{}
 	var u user.User
 	_, _ = json.Marshal(userResponse{ID: u.ID()})
 	var invalid user.InvalidError
 	_ = errors.As(nil, &invalid)
-	return http.NewServeMux()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ok", func(http.ResponseWriter, *http.Request) {})
+	return mux
 }

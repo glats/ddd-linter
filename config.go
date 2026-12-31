@@ -35,6 +35,8 @@ const (
 	RulePortJSONTags             = "port-json-tags"
 	RuleAppNoUntrackedGoroutines = "app-no-untracked-goroutines"
 	RuleNoPanicInAdapters        = "no-panic-in-adapters"
+	RuleNoDTONaming              = "no-dto-naming"
+	RulePortStaticRoutes         = "port-static-routes"
 )
 
 const DefaultLogger = "log/slog"
@@ -71,6 +73,8 @@ var validRuleIDs = []string{
 	RulePortJSONTags,
 	RuleAppNoUntrackedGoroutines,
 	RuleNoPanicInAdapters,
+	RuleNoDTONaming,
+	RulePortStaticRoutes,
 }
 
 type DenyImportRule struct {

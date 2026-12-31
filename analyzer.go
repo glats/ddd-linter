@@ -95,6 +95,8 @@ func run(pass *analysis.Pass, fixedCfg *Config, configFlag string) (any, error) 
 	checkCompositionRoot(pass, cfg, modulePath, pkgRel, layer, files)
 	checkPortNoDomainLogic(pass, cfg, modulePath, pkgRel, layer, files)
 	checkPortJSONTags(pass, cfg, pkgRel, layer, files)
+	checkNoDTONaming(pass, cfg, files)
+	checkPortStaticRoutes(pass, cfg, modulePath, pkgRel, layer, files)
 	checkAppNoUntrackedGoroutines(pass, cfg, pkgRel, layer, files)
 	checkNoPanicInAdapters(pass, cfg, pkgRel, layer, files)
 
@@ -126,7 +128,7 @@ func checkImportsWithCfg(pass *analysis.Pass, cfg Config, modulePath, pkgRel str
 			if IsInternalImport(impPath, modulePath) {
 				targetRel := RelativePackage(impPath, modulePath)
 				targetLayer := Classify(targetRel)
-				if cfg.RuleEnabled(RuleLayerDeps) && !layerAllowsInternal(layer, targetLayer) {
+				if cfg.RuleEnabled(RuleLayerDeps) && !layerAllowsInternal(layer, targetLayer, targetRel) {
 					fix := layerDepFix(layer, targetLayer, targetRel)
 					pass.Reportf(spec.Pos(), "[%s] layer %s cannot import %q (%s); %s",
 						RuleLayerDeps, layer, targetRel, targetLayer, fix)
